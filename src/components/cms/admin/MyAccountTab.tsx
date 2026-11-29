@@ -93,8 +93,8 @@ export default function MyAccountTab({ user }: MyAccountTabProps) {
             )}
           </div>
           <p className="text-xs text-slate-500">
-            Your name, email, role, and contact label can be updated by an administrator on the
-            &quot;Team &amp; RBAC&quot; tab.
+            Your role, and your contact form label and the address its messages are sent to, can be
+            updated by an administrator on the &quot;Team &amp; RBAC&quot; tab.
           </p>
         </div>
       </section>

@@ -43,6 +43,8 @@ export const profiles = sqliteTable('profiles', {
   passwordHash: text('password_hash'),
   isContactRecipient: integer('is_contact_recipient', { mode: 'boolean' }).notNull().default(false),
   contactLabel: text('contact_label'),
+  /** Where contact form messages for this recipient are emailed; falls back to `email` when null. */
+  contactEmail: text('contact_email'),
   passwordResetTokenHash: text('password_reset_token_hash'),
   passwordResetTokenExpiresAt: text('password_reset_token_expires_at'),
   mustChangePassword: integer('must_change_password', { mode: 'boolean' }).notNull().default(false),

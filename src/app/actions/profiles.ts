@@ -43,6 +43,7 @@ export async function listProfiles(): Promise<{
   email: string;
   isContactRecipient: boolean;
   contactLabel: string | null;
+  contactEmail: string | null;
 }[]> {
   try {
     await requirePermission('manage_users');
@@ -58,6 +59,7 @@ export async function listProfiles(): Promise<{
       email: profiles.email,
       isContactRecipient: profiles.isContactRecipient,
       contactLabel: profiles.contactLabel,
+      contactEmail: profiles.contactEmail,
     })
     .from(profiles)
     .orderBy(profiles.username);
@@ -69,12 +71,13 @@ export async function listProfiles(): Promise<{
     email: r.email ?? '',
     isContactRecipient: r.isContactRecipient,
     contactLabel: r.contactLabel,
+    contactEmail: r.contactEmail,
   }));
 }
 
 export async function updateProfileContactSettings(
   profileId: string,
-  settings: { isContactRecipient: boolean; contactLabel: string | null },
+  settings: { isContactRecipient: boolean; contactLabel: string | null; contactEmail: string | null },
 ): Promise<{ error: string | null }> {
   try {
     await requirePermission('manage_users');
@@ -85,11 +88,18 @@ export async function updateProfileContactSettings(
   try {
     const rawLabel = settings.isContactRecipient ? settings.contactLabel : null;
     const contactLabel = rawLabel ? sanitizeSingleLine(rawLabel, 80) || null : null;
+    const rawEmail = settings.isContactRecipient ? settings.contactEmail : null;
+    const contactEmail = rawEmail ? sanitizeEmail(rawEmail) || null : null;
+    if (contactEmail) {
+      const emailErr = validateEmail(contactEmail);
+      if (emailErr) return { error: emailErr };
+    }
     await db
       .update(profiles)
       .set({
         isContactRecipient: settings.isContactRecipient,
         contactLabel,
+        contactEmail,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(profiles.id, profileId));
