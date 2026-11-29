@@ -88,6 +88,7 @@ export function blockWrapperClassesAndStyle(s?: BlockWrapperStyle): { className:
 import { Calendar, ArrowRight, Mail, MapPin, Clock, Send, FileDown, ExternalLink, Music, Image as ImageIcon, Video, Play, Pause, Download, X, Ticket } from 'lucide-react';
 import { splitPerformances, getMapsUrl } from '@/lib/performances';
 import { useAudioManager } from './AudioManagerProvider';
+import { parseVideoEmbedUrl, isDirectVideoUrl, getVideoThumbnail } from '@/lib/video';
 import Link from 'next/link';
 import { submitContactMessage, listContactRecipients } from '@/app/actions/contact';
 import { sanitizeString, sanitizeSingleLine, sanitizeEmail, validateEmail, validateRequired, validateMaxLength } from '@/lib/validation';
@@ -661,24 +662,6 @@ function MediaHubAudioPlayer({ item }: { item: GalleryMediaItem }) {
   );
 }
 
-function parseVideoEmbedUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes('youtube.com') && u.searchParams.get('v'))
-      return `https://www.youtube.com/embed/${u.searchParams.get('v')}`;
-    if (u.hostname === 'youtu.be')
-      return `https://www.youtube.com/embed${u.pathname}`;
-  } catch { /* ignore */ }
-  return null;
-}
-
-function isDirectVideoUrl(url: string): boolean {
-  try {
-    const ext = new URL(url).pathname.split('.').pop()?.toLowerCase();
-    return ['mp4', 'webm', 'ogg', 'mov', 'm4v'].includes(ext || '');
-  } catch { return false; }
-}
-
 interface VideoLightboxProps {
   items: GalleryMediaItem[];
   activeIndex: number;
@@ -871,7 +854,7 @@ function VideoGallerySection({ section, pageSlug }: { section: PageSection; page
         <div className={gridColsClass[cols] ?? gridColsClass[3]}>
           {eventsWithVideos.map((ev) => {
             const eventVideos = ev.media.filter(m => m.type === 'video');
-            const firstVideoThumb = eventVideos.find(m => m.thumbnailUrl)?.thumbnailUrl;
+            const firstVideoThumb = eventVideos.map(getVideoThumbnail).find(Boolean);
             const coverUrl = ev.coverImageUrl || firstVideoThumb;
 
             return (
@@ -929,7 +912,7 @@ function VideoGalleryGrid({ videos }: { videos: GalleryMediaItem[] }) {
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {videos.map((item, index) => {
-          const thumbSrc = item.thumbnailUrl;
+          const thumbSrc = getVideoThumbnail(item);
 
           return (
             <button
@@ -1039,9 +1022,9 @@ function GallerySection({ section, pageSlug }: { section: PageSection; pageSlug:
                     className="object-cover group-hover:scale-105 transition-transform duration-300"
                     sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                   />
-                ) : ev.media.length > 0 && ev.media[0].type === 'image' && ev.media[0].url ? (
+                ) : ev.media.length > 0 && ev.media[0].url && (ev.media[0].type === 'image' || getVideoThumbnail(ev.media[0])) ? (
                   <Image
-                    src={ev.media[0].url}
+                    src={ev.media[0].type === 'image' ? ev.media[0].url : getVideoThumbnail(ev.media[0])!}
                     alt={ev.title}
                     fill
                     className="object-cover group-hover:scale-105 transition-transform duration-300"

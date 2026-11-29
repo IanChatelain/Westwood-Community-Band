@@ -7,26 +7,7 @@ import { ArrowLeft, Play, Image as ImageIcon, Music, Video, Pause } from 'lucide
 import type { GalleryEvent, GalleryMediaItem } from '@/types';
 import GalleryLightbox from './GalleryLightbox';
 import { useAudioManager } from './AudioManagerProvider';
-
-function parseVideoEmbedUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes('youtube.com') && u.searchParams.get('v')) {
-      return `https://www.youtube.com/embed/${u.searchParams.get('v')}`;
-    }
-    if (u.hostname === 'youtu.be') {
-      return `https://www.youtube.com/embed${u.pathname}`;
-    }
-  } catch { /* not a valid URL */ }
-  return null;
-}
-
-function isDirectVideoUrl(url: string): boolean {
-  try {
-    const ext = new URL(url).pathname.split('.').pop()?.toLowerCase();
-    return ['mp4', 'webm', 'ogg', 'mov', 'm4v'].includes(ext || '');
-  } catch { return false; }
-}
+import { parseVideoEmbedUrl, isDirectVideoUrl, getVideoThumbnail } from '@/lib/video';
 
 interface VideoLightboxProps {
   items: GalleryMediaItem[];
@@ -354,7 +335,7 @@ function VideosGrid({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
       {items.map((item, index) => {
-        const thumbSrc = item.thumbnailUrl;
+        const thumbSrc = getVideoThumbnail(item);
 
         return (
           <button
@@ -426,6 +407,7 @@ export default function GalleryEventPage({ event, parentSlug }: GalleryEventPage
   };
 
   const showTabs = availableTabs.length > 1;
+  const visibleTab: MediaTab | undefined = showTabs ? activeTab : availableTabs[0]?.key;
   const hasNoMedia = event.media.length === 0;
 
   return (
@@ -487,37 +469,17 @@ export default function GalleryEventPage({ event, parentSlug }: GalleryEventPage
             </div>
           )}
 
-          {(!showTabs || activeTab === 'photos') && photos.length > 0 && (
-            <div>
-              {!showTabs && availableTabs.length > 0 && photos.length > 0 && (recordings.length > 0 || videos.length > 0) && (
-                <h2 className="text-xl font-bold text-slate-900 mb-5 flex items-center gap-2">
-                  <ImageIcon size={20} className="text-slate-400" /> Photos
-                </h2>
-              )}
-              <PhotosGrid items={photos} eventTitle={event.title} onOpenLightbox={openLightbox} />
-            </div>
+          {visibleTab === 'photos' && photos.length > 0 && (
+            <PhotosGrid items={photos} eventTitle={event.title} onOpenLightbox={openLightbox} />
           )}
 
-          {activeTab === 'recordings' && recordings.length > 0 && (
-            <div>
-              <RecordingsList items={recordings} />
-            </div>
-          )}
-
-          {activeTab === 'videos' && videos.length > 0 && (
-            <div>
-          <VideosGrid items={videos} onOpenVideo={setVideoLightboxIndex} />
-            </div>
-          )}
-
-          {!showTabs && recordings.length > 0 && photos.length === 0 && (
+          {visibleTab === 'recordings' && recordings.length > 0 && (
             <RecordingsList items={recordings} />
           )}
-          {!showTabs && videos.length > 0 && photos.length === 0 && recordings.length === 0 && (
-          <VideosGrid items={videos} onOpenVideo={setVideoLightboxIndex} />
-          )}
 
-          {!showTabs && availableTabs.length === 1 && availableTabs[0].key !== 'photos' && null}
+          {visibleTab === 'videos' && videos.length > 0 && (
+            <VideosGrid items={videos} onOpenVideo={setVideoLightboxIndex} />
+          )}
         </>
       )}
 

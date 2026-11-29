@@ -8,6 +8,7 @@ import { ChevronDown, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon,
 import { RichTextEditor } from '@/components/cms/RichTextEditor';
 import { uploadToR2 } from '@/lib/upload';
 import { deleteR2ObjectByUrl } from '@/app/actions/r2-delete';
+import { getVideoThumbnail } from '@/lib/video';
 import type { PreparedVideo } from '@/components/cms/VideoPrepDialog';
 import {
   Button,
@@ -1190,9 +1191,9 @@ function GalleryMediaEditor({
       // eslint-disable-next-line @next/next/no-img-element
       return <img src={item.url} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />;
     }
-    if (item.type === 'video' && item.thumbnailUrl) {
+    if (item.type === 'video' && getVideoThumbnail(item)) {
       // eslint-disable-next-line @next/next/no-img-element
-      return <img src={item.thumbnailUrl} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />;
+      return <img src={getVideoThumbnail(item)} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />;
     }
     if (item.type === 'audio') {
       return <div className={cx(size, 'rounded bg-red-50 flex items-center justify-center shrink-0')}><Music size={16} className="text-red-400" /></div>;
@@ -1342,7 +1343,7 @@ function GalleryMediaEditor({
                       className={inputClass}
                       value={item.thumbnailUrl ?? ''}
                       onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })}
-                      placeholder="Thumbnail URL (optional)"
+                      placeholder="Thumbnail URL (optional, automatic for YouTube)"
                       aria-label="Thumbnail URL"
                     />
                     <MediaSlotUploadButton
@@ -1699,9 +1700,9 @@ function MediaHubItemsEditor({
   const typeLabel = mediaType === 'audio' ? 'Recording' : 'Video';
 
   const thumb = (item: GalleryMediaItem, size = 'w-12 h-12') =>
-    mediaType === 'video' && item.thumbnailUrl ? (
+    mediaType === 'video' && getVideoThumbnail(item) ? (
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={item.thumbnailUrl} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />
+      <img src={getVideoThumbnail(item)} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />
     ) : (
       <div className={cx(size, 'rounded flex items-center justify-center shrink-0', mediaType === 'audio' ? 'bg-red-50' : 'bg-slate-100')}>
         {mediaType === 'audio' ? <Music size={16} className="text-red-400" /> : <Video size={16} className="text-slate-400" />}
@@ -1779,7 +1780,7 @@ function MediaHubItemsEditor({
                 />
                 {mediaType === 'video' && (
                   <>
-                    <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional)" aria-label="Thumbnail URL" />
+                    <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional, automatic for YouTube)" aria-label="Thumbnail URL" />
                     <MediaSlotUploadButton
                       kind="thumbnail"
                       currentThumbnailUrl={item.thumbnailUrl}
