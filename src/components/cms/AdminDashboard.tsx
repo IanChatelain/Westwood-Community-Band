@@ -353,7 +353,7 @@ export default function AdminDashboard() {
               {adminTab.startsWith('edit-page-') ? 'Edit page' : adminTab.replace(/-/g, ' ')}
             </h2>
             <p className="text-slate-600 mt-1 text-sm">
-              {adminTab.startsWith('edit-page-') ? 'Drag blocks in the preview. Click a block to edit.' : 'Manage your website content and structure with ease.'}
+              {adminTab.startsWith('edit-page-') ? 'Edit sections in the panel on the right. The preview updates as you type.' : 'Manage your website content and structure with ease.'}
             </p>
           </div>
           <div className="flex gap-2 items-center self-end sm:self-auto">

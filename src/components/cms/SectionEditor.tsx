@@ -2,27 +2,30 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  verticalListSortingStrategy,
-  useSortable,
-  sortableKeyboardCoordinates,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import type { PageSection, PageSectionType, PageConfig, GalleryEvent, GalleryMediaItem, DownloadItem, DownloadGroup, DownloadLink, PerformanceItem } from '@/types';
-import { ChevronDown, ChevronRight, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon, Video, Music, ArrowRightLeft, HelpCircle } from 'lucide-react';
+import { ChevronDown, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon, Video, Music, ArrowRightLeft, HelpCircle, Images, CalendarDays, FileText, Link as LinkIcon, LayoutList } from 'lucide-react';
 import { RichTextEditor } from '@/components/cms/RichTextEditor';
 import { uploadToR2 } from '@/lib/upload';
 import { deleteR2ObjectByUrl } from '@/app/actions/r2-delete';
+import {
+  Button,
+  IconButton,
+  DragHandle,
+  SortableList,
+  ConfirmDialog,
+  Menu,
+  Toggle,
+  SegmentedControl,
+  EmptyState,
+  InlineField,
+  inputClass as sharedInputClass,
+  labelClass,
+  groupHeadingClass,
+  hintClass,
+  cx,
+  focusRing,
+  type MenuItem,
+} from '@/components/cms/ui';
 
 const SECTION_TYPE_OPTIONS: { value: PageSectionType; label: string }[] = [
   { value: 'hero', label: 'Hero Banner' },
@@ -57,8 +60,7 @@ const DEFAULT_HEIGHTS: Partial<Record<PageSectionType, number>> = {
   'video-gallery': 260,
 };
 
-const MOVE_DROPDOWN_PANEL_ID = 'move-section-dropdown-panel';
-const PANEL_MAX_HEIGHT = 320;
+const REVERT_HINT = 'You can undo this with Revert until you save the page.';
 
 function ConfirmDeleteMediaModal({
   mediaLabel,
@@ -72,144 +74,48 @@ function ConfirmDeleteMediaModal({
   isDeleting: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60" aria-modal="true" role="dialog">
-      <div className="bg-white rounded-xl shadow-lg border border-slate-200 p-6 max-w-md w-full">
-        <h4 className="font-bold text-slate-900 mb-2">Delete this {mediaLabel}?</h4>
-        <p className="text-sm text-slate-600 mb-4">
-          This will remove it from this section. If it was uploaded to this site, the file(s) will be permanently deleted from storage. This can&apos;t be undone.
-        </p>
-        <div className="flex gap-2 justify-end">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isDeleting}
-            className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg font-medium hover:bg-slate-50 disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isDeleting}
-            className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium disabled:opacity-50"
-          >
-            {isDeleting ? 'Deleting...' : `Delete ${mediaLabel}`}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmDialog
+      title={`Delete this ${mediaLabel}?`}
+      description="This will remove it from this section. If it was uploaded to this site, the file(s) will be permanently deleted from storage. This can't be undone."
+      confirmLabel={`Delete ${mediaLabel}`}
+      busy={isDeleting}
+      busyLabel="Deleting…"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }
-const GAP = 4;
+
 const MAX_VIDEO_FILES_PER_BATCH = 20;
 
-function MoveSectionDropdown({
-  sectionId,
-  sectionTitle,
-  pages,
+/** The standard "move this somewhere else" control: an ArrowRightLeft icon that opens a menu. */
+function MoveToMenu({
+  label,
+  heading,
+  targets,
   onMove,
-  onMoveToNewPage,
+  extraItems,
+  emptyText,
 }: {
-  sectionId: string;
-  sectionTitle: string;
-  pages: { id: string; title: string }[];
-  onMove: (sectionId: string, targetPageId: string) => void;
-  onMoveToNewPage?: (sectionId: string) => void;
+  label: string;
+  heading: string;
+  targets: { id: string; title: string }[];
+  onMove: (targetId: string) => void;
+  extraItems?: MenuItem[];
+  emptyText?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const [position, setPosition] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
-
-  useEffect(() => {
-    if (!open || !triggerRef.current) {
-      setPosition(null);
-      return;
-    }
-    const rect = triggerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom - GAP;
-    const spaceAbove = rect.top - GAP;
-    const openDown = spaceBelow >= Math.min(PANEL_MAX_HEIGHT, spaceAbove) || spaceBelow >= spaceAbove;
-    if (openDown) {
-      setPosition({
-        top: rect.bottom + GAP,
-        right: window.innerWidth - rect.right,
-      });
-    } else {
-      setPosition({
-        bottom: window.innerHeight - rect.top + GAP,
-        right: window.innerWidth - rect.right,
-      });
-    }
-  }, [open]);
-
-  const panelContent =
-    open && position ? (
-      <div
-        id={MOVE_DROPDOWN_PANEL_ID}
-        className="fixed z-40 w-52 max-h-80 overflow-y-auto bg-white rounded-lg shadow-xl border border-slate-200 py-1"
-        style={{
-          ...(position.top != null ? { top: position.top } : {}),
-          ...(position.bottom != null ? { bottom: position.bottom } : {}),
-          right: position.right,
-        }}
-      >
-        <p className="px-3 py-1.5 text-[10px] font-bold text-slate-700 uppercase">Move to page</p>
-        {pages.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onMove(sectionId, p.id);
-              setOpen(false);
-            }}
-            className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-          >
-            {p.title}
-          </button>
-        ))}
-        {onMoveToNewPage && (
-          <>
-            <div className="border-t border-slate-200 my-1" />
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveToNewPage(sectionId);
-                setOpen(false);
-              }}
-              className="w-full text-left px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 hover:text-red-700"
-            >
-              + New page&hellip;
-            </button>
-          </>
-        )}
-        {pages.length === 0 && !onMoveToNewPage && (
-          <p className="px-3 py-2 text-xs text-slate-400">No other pages available.</p>
-        )}
-      </div>
-    ) : null;
-
+  if (targets.length === 0 && !extraItems?.length) return null;
+  const items: MenuItem[] = [
+    ...targets.map((t) => ({ key: t.id, label: t.title || 'Untitled', onSelect: () => onMove(t.id) })),
+    ...(extraItems ?? []).map((it, i) => ({ ...it, separatorBefore: i === 0 && targets.length > 0 })),
+  ];
   return (
-    <div className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-        className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50"
-        aria-label={`Move ${sectionTitle} to another page`}
-        title="Move to another page"
-        aria-expanded={open}
-        aria-haspopup="true"
-        aria-controls={open ? MOVE_DROPDOWN_PANEL_ID : undefined}
-      >
-        <ArrowRightLeft size={14} />
-      </button>
-      {open && (
-        <div className="fixed inset-0 z-30" aria-hidden onClick={(e) => { e.stopPropagation(); setOpen(false); }} />
-      )}
-      {open && panelContent && createPortal(panelContent, document.body)}
-    </div>
+    <Menu
+      heading={heading}
+      items={items}
+      emptyText={emptyText}
+      renderTrigger={(props) => <IconButton {...props} label={label} icon={ArrowRightLeft} tone="accent" />}
+    />
   );
 }
 
@@ -246,48 +152,42 @@ function SectionHelpTooltip() {
     <div
       id={SECTION_HELP_ID}
       role="tooltip"
-      className="fixed z-50 w-80 bg-white rounded-xl shadow-xl border border-slate-200 p-4 space-y-3"
-      style={{ top: pos.top, left: Math.min(pos.left, window.innerWidth - 340) }}
+      className="fixed z-50 w-80 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-xl ring-1 ring-slate-900/10 p-4 space-y-3"
+      style={{ top: pos.top, left: Math.max(8, Math.min(pos.left, window.innerWidth - 336)) }}
       onMouseEnter={show}
       onMouseLeave={scheduleHide}
     >
-      <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wide">Section controls</p>
+      <p className={groupHeadingClass}>Editor controls</p>
 
       {/* Mock row */}
       <div className="border border-slate-200 rounded-lg bg-white pointer-events-none">
-        <div className="flex items-center justify-between px-3 py-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 px-2 py-1 text-[10px] font-semibold text-slate-700 border border-slate-300 rounded-md bg-slate-100">
-              Drag
-            </span>
-            <span className="text-sm font-medium text-slate-800">Example Section</span>
-            <span className="text-[11px] text-slate-600">(Text)</span>
-          </div>
-          <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-            <span className="text-slate-600"><ChevronDown size={14} /></span>
-            <span className="p-1 text-slate-600"><ArrowRightLeft size={14} /></span>
-            <span className="p-1 text-red-400"><Trash2 size={14} /></span>
-          </div>
+        <div className="flex items-center gap-1.5 px-2 py-2">
+          <span className="text-slate-400"><GripVertical size={16} /></span>
+          <span className="text-sm font-medium text-slate-800 flex-1 truncate">Example Section</span>
+          <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 rounded-full px-2 py-0.5">Text</span>
+          <span className="p-1 text-slate-500"><ChevronDown size={14} /></span>
+          <span className="p-1 text-slate-500"><ArrowRightLeft size={14} /></span>
+          <span className="p-1 text-slate-400"><Trash2 size={14} /></span>
         </div>
       </div>
 
       {/* Legend */}
       <ul className="space-y-1.5 text-xs text-slate-700">
         <li className="flex items-start gap-2">
-          <span className="shrink-0 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 border border-slate-300 rounded bg-slate-100 mt-px">Drag</span>
-          <span>Click and drag to reorder sections.</span>
+          <span className="shrink-0 mt-0.5 text-slate-500"><GripVertical size={13} /></span>
+          <span>Drag the grip to reorder. Works the same for sections, gallery events, media, performances, downloads and sidebar blocks. Keyboard: focus the grip, press Space, use the arrow keys, then Space to drop.</span>
         </li>
         <li className="flex items-start gap-2">
-          <span className="shrink-0 mt-0.5 text-slate-600"><ChevronDown size={13} /></span>
-          <span>Click the row to expand or collapse settings.</span>
+          <span className="shrink-0 mt-0.5 text-slate-500"><ChevronDown size={13} /></span>
+          <span>Click the row to expand or collapse its settings.</span>
         </li>
         <li className="flex items-start gap-2">
-          <span className="shrink-0 mt-0.5 text-slate-600"><ArrowRightLeft size={13} /></span>
-          <span>Move section to a different page.</span>
+          <span className="shrink-0 mt-0.5 text-slate-500"><ArrowRightLeft size={13} /></span>
+          <span>Move to a different page, section or event.</span>
         </li>
         <li className="flex items-start gap-2">
-          <span className="shrink-0 mt-0.5 text-red-400"><Trash2 size={13} /></span>
-          <span>Delete the section.</span>
+          <span className="shrink-0 mt-0.5 text-slate-500"><Trash2 size={13} /></span>
+          <span>Delete (you&apos;ll be asked to confirm).</span>
         </li>
       </ul>
     </div>,
@@ -299,13 +199,14 @@ function SectionHelpTooltip() {
       <button
         ref={triggerRef}
         type="button"
-        className="p-0.5 rounded-full text-slate-400 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-red-500"
-        aria-label="Page section controls help"
+        className={cx('p-0.5 rounded-full text-slate-400 hover:text-slate-600', focusRing)}
+        aria-label="Editor controls help"
         aria-describedby={visible ? SECTION_HELP_ID : undefined}
         onMouseEnter={show}
         onMouseLeave={scheduleHide}
         onFocus={show}
         onBlur={scheduleHide}
+        onClick={() => setVisible((v) => !v)}
       >
         <HelpCircle size={14} />
       </button>
@@ -314,9 +215,124 @@ function SectionHelpTooltip() {
   );
 }
 
+/**
+ * Header row shared by every collapsible list item (sections, gallery events):
+ * grip · thumbnail · title · meta · chevron · actions. Clicking the row toggles it.
+ */
+function CollapsibleRowHeader({
+  handle,
+  isOpen,
+  onToggle,
+  controlsId,
+  thumbnail,
+  title,
+  meta,
+  actions,
+  dense,
+}: {
+  handle?: React.ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  controlsId?: string;
+  thumbnail?: React.ReactNode;
+  title: React.ReactNode;
+  meta?: React.ReactNode;
+  actions?: React.ReactNode;
+  dense?: boolean;
+}) {
+  return (
+    // The whole row is clickable for mouse users; the real <button> inside carries
+    // the expanded state for keyboard and screen-reader users. Handle and actions
+    // sit beside it (buttons can't be nested).
+    <div
+      onClick={onToggle}
+      className={cx(
+        'w-full flex items-center gap-1.5 cursor-pointer select-none transition-colors rounded-[inherit]',
+        dense ? 'px-1.5 py-1.5' : 'px-1.5 py-2',
+        isOpen ? 'bg-slate-50' : 'hover:bg-slate-50',
+      )}
+    >
+      {handle}
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls={controlsId}
+        onClick={(e) => { e.stopPropagation(); onToggle(); }}
+        className={cx(
+          'flex-1 min-w-0 flex items-center gap-2 text-left rounded-md py-0.5 -my-0.5',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600',
+        )}
+      >
+        {thumbnail}
+        <span className={cx('font-medium text-slate-800 truncate', dense ? 'text-xs' : 'text-sm')}>{title}</span>
+        {meta}
+        <span className={cx('ml-auto p-1 text-slate-400 transition-transform duration-200 shrink-0', isOpen && 'rotate-180')} aria-hidden="true">
+          <ChevronDown size={14} />
+        </span>
+      </button>
+      {actions && (
+        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          {actions}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TypePill({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="shrink-0 text-[10px] font-semibold text-slate-600 bg-slate-100 rounded-full px-2 py-0.5 whitespace-nowrap">
+      {children}
+    </span>
+  );
+}
+
+/** Shared layout controls for `gallery` and `video-gallery` sections. */
+function GalleryLayoutFields({ section, onUpdate }: { section: PageSection; onUpdate: (updates: Partial<PageSection>) => void }) {
+  return (
+    <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+      <p className={groupHeadingClass}>Gallery layout</p>
+      <InlineField label="Cards per row">
+        <SegmentedControl
+          ariaLabel="Cards per row"
+          size="xs"
+          value={section.galleryColumns ?? 3}
+          onChange={(v) => onUpdate({ galleryColumns: v })}
+          options={[{ value: 2 as const, label: '2' }, { value: 3 as const, label: '3' }, { value: 4 as const, label: '4' }]}
+        />
+      </InlineField>
+      <InlineField label="Card size">
+        <SegmentedControl
+          ariaLabel="Card size"
+          size="xs"
+          value={section.galleryCardSize ?? 'md'}
+          onChange={(v) => onUpdate({ galleryCardSize: v })}
+          options={[{ value: 'sm' as const, label: 'Small' }, { value: 'md' as const, label: 'Medium' }, { value: 'lg' as const, label: 'Large' }]}
+        />
+      </InlineField>
+      <InlineField label="Thumbnail shape">
+        <SegmentedControl
+          ariaLabel="Thumbnail shape"
+          size="xs"
+          value={section.galleryThumbnailAspect ?? 'landscape'}
+          onChange={(v) => onUpdate({ galleryThumbnailAspect: v })}
+          options={[{ value: 'landscape' as const, label: 'Landscape 4:3' }, { value: 'square' as const, label: 'Square 1:1' }]}
+        />
+      </InlineField>
+      <InlineField label="Show description">
+        <Toggle
+          label="Show description"
+          hideLabel
+          checked={section.galleryShowDescription ?? true}
+          onChange={(checked) => onUpdate({ galleryShowDescription: checked })}
+        />
+      </InlineField>
+    </div>
+  );
+}
+
 interface SortableSectionItemProps {
   section: PageSection;
-  index: number;
   isExpanded: boolean;
   onToggleExpand: () => void;
   onUpdate: (updates: Partial<PageSection>) => void;
@@ -327,11 +343,11 @@ interface SortableSectionItemProps {
   onMoveToNewPage?: (sectionId: string) => void;
   allSections?: PageSection[];
   onMoveSectionItem?: (fromSectionId: string, toSectionId: string, itemKey: string, itemIdentifier: string | number) => void;
+  handle: React.ReactNode;
 }
 
 function SortableSectionItem({
   section,
-  index,
   isExpanded,
   onToggleExpand,
   onUpdate,
@@ -342,149 +358,101 @@ function SortableSectionItem({
   onMoveToNewPage,
   allSections,
   onMoveSectionItem,
+  handle,
 }: SortableSectionItemProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: section.id,
-    data: { index },
-  });
-
-  const style: React.CSSProperties = {
-    // Constrain drag feedback to vertical movement only
-    transform: transform ? CSS.Transform.toString({ ...transform, x: 0 }) : undefined,
-    transition,
-    opacity: isDragging ? 0.9 : 1,
-  };
-
   const displayTitle = section.title || 'Untitled';
   const typeLabel = SECTION_TYPE_LABELS[section.type] ?? section.type;
   const defaultH = DEFAULT_HEIGHTS[section.type] ?? 0;
   const currentH = section.minHeight ?? defaultH;
   const panelId = `${section.id}-panel`;
+  const typeId = `${section.id}-type`;
+  const titleId = `${section.id}-title`;
+  const sameTypeTargets = (type: PageSectionType) =>
+    (allSections ?? [])
+      .filter((s) => s.id !== section.id && s.type === type)
+      .map((s) => ({ id: s.id, title: s.title || 'Untitled' }));
+
+  const canMove = (otherPages && otherPages.length > 0 && onMoveToPage) || onMoveToNewPage;
 
   return (
     <div
-      ref={setNodeRef}
-      style={style}
-      className="border border-slate-200 rounded-lg overflow-hidden bg-white"
-      role="listitem"
+      className={cx('border rounded-lg bg-white transition-colors', isExpanded ? 'border-slate-300 shadow-sm' : 'border-slate-200')}
+      role="group"
       aria-label={`${displayTitle} (${typeLabel}) section`}
     >
-      {/* A div, not a <button>: the header holds the Drag, Move and Remove buttons,
-          and buttons can't be nested. */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onToggleExpand}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onToggleExpand();
-          }
-        }}
-        className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-slate-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-        aria-expanded={isExpanded}
-        aria-controls={panelId}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            className="shrink-0 px-2 py-1 text-[10px] font-semibold text-slate-700 border border-slate-300 rounded-md bg-slate-100 hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-red-500 cursor-grab"
-            {...listeners}
-            {...attributes}
-            aria-label={`Drag ${displayTitle} section to reorder`}
-          >
-            Drag
-          </button>
-          <span className="text-sm font-medium text-slate-800 truncate">
-            {displayTitle}
-          </span>
-          <span className="text-[11px] text-slate-600 flex-shrink-0">
-            ({typeLabel})
-          </span>
-        </div>
-        <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-          <span
-            className={`text-slate-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-            aria-hidden="true"
-          >
-            <ChevronDown size={14} />
-          </span>
-          {(otherPages && otherPages.length > 0 && onMoveToPage || onMoveToNewPage) && (
-            <MoveSectionDropdown
-              sectionId={section.id}
-              sectionTitle={displayTitle}
-              pages={otherPages ?? []}
-              onMove={onMoveToPage ?? (() => {})}
-              onMoveToNewPage={onMoveToNewPage}
-            />
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove();
-            }}
-            className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50"
-            aria-label={`Remove ${displayTitle} section`}
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
-      </div>
+      <CollapsibleRowHeader
+        handle={handle}
+        isOpen={isExpanded}
+        onToggle={onToggleExpand}
+        controlsId={panelId}
+        title={displayTitle}
+        meta={<TypePill>{typeLabel}</TypePill>}
+        actions={
+          <>
+            {canMove && (
+              <MoveToMenu
+                label={`Move ${displayTitle} to another page`}
+                heading="Move to page"
+                targets={otherPages ?? []}
+                onMove={(pageId) => onMoveToPage?.(section.id, pageId)}
+                extraItems={onMoveToNewPage ? [{ key: '__new', label: '+ New page…', tone: 'accent', onSelect: () => onMoveToNewPage(section.id) }] : undefined}
+              />
+            )}
+            <IconButton label={`Remove ${displayTitle} section`} icon={Trash2} tone="danger" onClick={onRemove} />
+          </>
+        }
+      />
       {isExpanded && (
         <div
           id={panelId}
           role="region"
           aria-label={`${displayTitle} section settings`}
-          className="px-3 pb-3 pt-0 space-y-3 border-t border-slate-100"
+          className="px-3 pb-3 pt-3 space-y-3 border-t border-slate-200"
         >
-          <div>
-            <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
-              Section type
-            </label>
-            <select
-              className={inputClass}
-              value={section.type}
-              onChange={(e) => {
-                const newType = e.target.value as PageSectionType;
-                const oldDefault = DEFAULT_HEIGHTS[section.type];
-                const newDefault = DEFAULT_HEIGHTS[newType];
-                const heightMatchesOldDefault =
-                  section.minHeight != null && oldDefault != null && section.minHeight === oldDefault;
-                const updates: Partial<PageSection> = { type: newType };
-                if (heightMatchesOldDefault && newDefault != null) {
-                  updates.minHeight = newDefault;
-                } else if (heightMatchesOldDefault && newDefault == null) {
-                  updates.minHeight = undefined;
-                }
-                onUpdate(updates);
-              }}
-            >
-              {SECTION_TYPE_OPTIONS.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
-              Title
-            </label>
-            <input
-              type="text"
-              className={inputClass}
-              value={section.title}
-              onChange={(e) => onUpdate({ title: e.target.value })}
-              placeholder="Section title"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor={typeId} className={labelClass}>Section type</label>
+              <select
+                id={typeId}
+                className={inputClass}
+                value={section.type}
+                onChange={(e) => {
+                  const newType = e.target.value as PageSectionType;
+                  const oldDefault = DEFAULT_HEIGHTS[section.type];
+                  const newDefault = DEFAULT_HEIGHTS[newType];
+                  const heightMatchesOldDefault =
+                    section.minHeight != null && oldDefault != null && section.minHeight === oldDefault;
+                  const updates: Partial<PageSection> = { type: newType };
+                  if (heightMatchesOldDefault && newDefault != null) {
+                    updates.minHeight = newDefault;
+                  } else if (heightMatchesOldDefault && newDefault == null) {
+                    updates.minHeight = undefined;
+                  }
+                  onUpdate(updates);
+                }}
+              >
+                {SECTION_TYPE_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor={titleId} className={labelClass}>Title</label>
+              <input
+                id={titleId}
+                type="text"
+                className={inputClass}
+                value={section.title}
+                onChange={(e) => onUpdate({ title: e.target.value })}
+                placeholder="Section title"
+              />
+            </div>
           </div>
           {section.type !== 'gallery' && section.type !== 'separator' && (
             <div>
-              <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
-                Content
-              </label>
+              <span className={labelClass}>Content</span>
               <RichTextEditor
                 value={section.content}
                 onChange={(html) => onUpdate({ content: html })}
@@ -501,77 +469,12 @@ function SortableSectionItem({
           )}
           {section.type === 'gallery' && (
             <>
-              <div className="space-y-3 pb-2">
-                <p className="text-[10px] font-bold text-slate-700 uppercase">Gallery Layout</p>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Cards per row</label>
-                  <select
-                    className={inputClass}
-                    value={section.galleryColumns ?? 3}
-                    onChange={(e) => onUpdate({ galleryColumns: parseInt(e.target.value, 10) as 2 | 3 | 4 })}
-                  >
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                    <option value={4}>4</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Card size</label>
-                  <select
-                    className={inputClass}
-                    value={section.galleryCardSize ?? 'md'}
-                    onChange={(e) => onUpdate({ galleryCardSize: e.target.value as 'sm' | 'md' | 'lg' })}
-                  >
-                    <option value="sm">Small</option>
-                    <option value="md">Medium</option>
-                    <option value="lg">Large</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Thumbnail shape</label>
-                  <div className="flex gap-2">
-                    {(['landscape', 'square'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => onUpdate({ galleryThumbnailAspect: opt })}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                          (section.galleryThumbnailAspect ?? 'landscape') === opt
-                            ? 'border-red-600 bg-red-600 text-white'
-                            : 'border-slate-300 text-slate-700 hover:border-slate-400'
-                        }`}
-                      >
-                        {opt === 'landscape' ? 'Landscape (4:3)' : 'Square (1:1)'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Show description</label>
-                  <button
-                    type="button"
-                    onClick={() => onUpdate({ galleryShowDescription: !(section.galleryShowDescription ?? true) })}
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                      (section.galleryShowDescription ?? true) ? 'bg-red-600' : 'bg-slate-300'
-                    }`}
-                    role="switch"
-                    aria-checked={section.galleryShowDescription ?? true}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                        (section.galleryShowDescription ?? true) ? 'translate-x-4.5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
+              <GalleryLayoutFields section={section} onUpdate={onUpdate} />
               <GalleryEventsEditor
                 events={section.galleryEvents ?? []}
                 onChange={(galleryEvents) => onUpdate({ galleryEvents })}
                 inputClass={inputClass}
-                targetSections={(allSections ?? [])
-                  .filter(s => s.id !== section.id && s.type === 'gallery')
-                  .map(s => ({ id: s.id, title: s.title || 'Untitled' }))}
+                targetSections={sameTypeTargets('gallery')}
                 onMoveEventToSection={onMoveSectionItem
                   ? (eventId, targetSectionId) => onMoveSectionItem(section.id, targetSectionId, 'galleryEvents', eventId)
                   : undefined}
@@ -584,9 +487,7 @@ function SortableSectionItem({
               items={section.performanceItems ?? []}
               onChange={(performanceItems) => onUpdate({ performanceItems })}
               inputClass={inputClass}
-              targetSections={(allSections ?? [])
-                .filter(s => s.id !== section.id && s.type === 'performances')
-                .map(s => ({ id: s.id, title: s.title || 'Untitled' }))}
+              targetSections={sameTypeTargets('performances')}
               onMoveToSection={onMoveSectionItem
                 ? (itemId, targetSectionId) => onMoveSectionItem(section.id, targetSectionId, 'performanceItems', itemId)
                 : undefined}
@@ -598,9 +499,7 @@ function SortableSectionItem({
               section={section}
               onUpdate={onUpdate}
               inputClass={inputClass}
-              targetSections={(allSections ?? [])
-                .filter(s => s.id !== section.id && s.type === 'downloads')
-                .map(s => ({ id: s.id, title: s.title || 'Untitled' }))}
+              targetSections={sameTypeTargets('downloads')}
               onMoveItemToSection={onMoveSectionItem
                 ? (itemIndex, targetSectionId) => onMoveSectionItem(section.id, targetSectionId, 'downloadItems', itemIndex)
                 : undefined}
@@ -613,9 +512,7 @@ function SortableSectionItem({
               onChange={(audioItems) => onUpdate({ audioItems })}
               inputClass={inputClass}
               mediaType="audio"
-              targetSections={(allSections ?? [])
-                .filter(s => s.id !== section.id && s.type === 'audio-playlist')
-                .map(s => ({ id: s.id, title: s.title || 'Untitled' }))}
+              targetSections={sameTypeTargets('audio-playlist')}
               onMoveToSection={onMoveSectionItem
                 ? (itemId, targetSectionId) => onMoveSectionItem(section.id, targetSectionId, 'audioItems', itemId)
                 : undefined}
@@ -624,85 +521,20 @@ function SortableSectionItem({
 
           {section.type === 'video-gallery' && (
             <>
-              <div className="space-y-3 pb-2">
-                <p className="text-[10px] font-bold text-slate-700 uppercase">Gallery Layout</p>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Cards per row</label>
-                  <select
-                    className={inputClass}
-                    value={section.galleryColumns ?? 3}
-                    onChange={(e) => onUpdate({ galleryColumns: parseInt(e.target.value, 10) as 2 | 3 | 4 })}
-                  >
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                    <option value={4}>4</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Card size</label>
-                  <select
-                    className={inputClass}
-                    value={section.galleryCardSize ?? 'md'}
-                    onChange={(e) => onUpdate({ galleryCardSize: e.target.value as 'sm' | 'md' | 'lg' })}
-                  >
-                    <option value="sm">Small</option>
-                    <option value="md">Medium</option>
-                    <option value="lg">Large</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Thumbnail shape</label>
-                  <div className="flex gap-2">
-                    {(['landscape', 'square'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => onUpdate({ galleryThumbnailAspect: opt })}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                          (section.galleryThumbnailAspect ?? 'landscape') === opt
-                            ? 'border-red-600 bg-red-600 text-white'
-                            : 'border-slate-300 text-slate-700 hover:border-slate-400'
-                        }`}
-                      >
-                        {opt === 'landscape' ? 'Landscape (4:3)' : 'Square (1:1)'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs text-slate-700 w-28 flex-shrink-0">Show description</label>
-                  <button
-                    type="button"
-                    onClick={() => onUpdate({ galleryShowDescription: !(section.galleryShowDescription ?? true) })}
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                      (section.galleryShowDescription ?? true) ? 'bg-red-600' : 'bg-slate-300'
-                    }`}
-                    role="switch"
-                    aria-checked={section.galleryShowDescription ?? true}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                        (section.galleryShowDescription ?? true) ? 'translate-x-4.5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
+              <GalleryLayoutFields section={section} onUpdate={onUpdate} />
               <GalleryEventsEditor
                 events={section.galleryEvents ?? []}
                 onChange={(galleryEvents) => onUpdate({ galleryEvents })}
                 inputClass={inputClass}
-                targetSections={(allSections ?? [])
-                  .filter(s => s.id !== section.id && s.type === 'video-gallery')
-                  .map(s => ({ id: s.id, title: s.title || 'Untitled' }))}
+                targetSections={sameTypeTargets('video-gallery')}
                 onMoveEventToSection={onMoveSectionItem
                   ? (eventId, targetSectionId) => onMoveSectionItem(section.id, targetSectionId, 'galleryEvents', eventId)
                   : undefined}
               />
               {(section.videoItems ?? []).length > 0 && (
                 <div className="pt-3 border-t border-slate-200">
-                  <p className="text-[10px] font-bold text-slate-700 uppercase mb-2">Standalone Videos (not in events)</p>
-                  <p className="text-[10px] text-slate-500 mb-2">Removing or replacing a video deletes its file from storage.</p>
+                  <p className={cx(groupHeadingClass, 'mb-1')}>Standalone videos (not in events)</p>
+                  <p className={cx(hintClass, 'mb-2')}>Removing or replacing a video deletes its file from storage.</p>
                   <MediaHubItemsEditor
                     items={section.videoItems ?? []}
                     onChange={(videoItems) => onUpdate({ videoItems })}
@@ -715,11 +547,12 @@ function SortableSectionItem({
           )}
 
           {/* Size controls */}
-          <div className="pt-2 border-t border-slate-100 space-y-3">
-            <p className="text-[10px] font-bold text-slate-700 uppercase">Size</p>
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <p className={groupHeadingClass}>Size</p>
             <div className="flex items-center gap-3">
-              <label className="text-xs text-slate-700 w-16 flex-shrink-0">Height</label>
+              <label htmlFor={`${section.id}-height`} className="text-xs text-slate-700 w-16 shrink-0">Height</label>
               <input
+                id={`${section.id}-height`}
                 type="range"
                 min={section.type === 'hero' ? '80' : '0'}
                 max="800"
@@ -728,15 +561,16 @@ function SortableSectionItem({
                 onChange={(e) =>
                   onUpdate({ minHeight: parseInt(e.target.value, 10) || 0 })
                 }
-                className="flex-1 h-1.5 bg-slate-200 rounded accent-red-600"
+                className="flex-1 h-1.5 bg-slate-200 rounded accent-red-700"
               />
               <span className="text-xs text-slate-700 w-14 text-right tabular-nums">
                 {currentH === 0 ? 'Auto' : `${currentH}px`}
               </span>
             </div>
             <div className="flex items-center gap-3">
-              <label className="text-xs text-slate-700 w-16 flex-shrink-0">Width</label>
+              <label htmlFor={`${section.id}-width`} className="text-xs text-slate-700 w-16 shrink-0">Width</label>
               <input
+                id={`${section.id}-width`}
                 type="range"
                 min="25"
                 max="100"
@@ -745,7 +579,7 @@ function SortableSectionItem({
                 onChange={(e) =>
                   onUpdate({ maxWidth: parseInt(e.target.value, 10) })
                 }
-                className="flex-1 h-1.5 bg-slate-200 rounded accent-red-600"
+                className="flex-1 h-1.5 bg-slate-200 rounded accent-red-700"
               />
               <span className="text-xs text-slate-700 w-14 text-right tabular-nums">
                 {section.maxWidth ?? 100}%
@@ -765,6 +599,22 @@ function slugify(text: string): string {
     .replace(/^-|-$/g, '');
 }
 
+function EventThumb({ url, size = 'md' }: { url?: string; size?: 'sm' | 'md' }) {
+  const dim = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" className={cx(dim, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />
+  ) : (
+    <span className={cx(dim, 'rounded bg-slate-100 flex items-center justify-center shrink-0 text-slate-400')}>
+      <Images size={14} />
+    </span>
+  );
+}
+
+function itemCountLabel(n: number) {
+  return `${n} item${n === 1 ? '' : 's'}`;
+}
+
 function GalleryEventsEditor({
   events,
   onChange,
@@ -779,6 +629,7 @@ function GalleryEventsEditor({
   onMoveEventToSection?: (eventId: string, targetSectionId: string) => void;
 }) {
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
 
   const addEvent = () => {
     const id = Math.random().toString(36).substring(2, 11);
@@ -796,14 +647,6 @@ function GalleryEventsEditor({
     if (expandedEventId === id) setExpandedEventId(null);
   };
 
-  const moveEvent = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= events.length) return;
-    const next = [...events];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange(next);
-  };
-
   const handleMoveMediaToEvent = (itemId: string, targetEventId: string) => {
     let movedItem: GalleryMediaItem | undefined;
     const updated = events.map((ev) => {
@@ -818,93 +661,121 @@ function GalleryEventsEditor({
     onChange(updated.map((ev) => ev.id === targetEventId ? { ...ev, media: [...ev.media, movedItem!] } : ev));
   };
 
+  const pendingEvent = events.find((e) => e.id === pendingRemoveId);
+
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <label className="block text-[10px] font-bold text-slate-700 uppercase">Gallery Events</label>
-        <button type="button" onClick={addEvent} className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded bg-red-600 text-white hover:bg-red-700 transition-colors">
-          <Plus size={11} /> Add Event
-        </button>
-      </div>
-      {events.length === 0 && (
-        <p className="text-xs text-slate-500 py-2">No events yet. Click &quot;Add Event&quot;, then upload photos, videos and recordings into it.</p>
+      {pendingEvent && (
+        <ConfirmDialog
+          title={`Remove “${pendingEvent.title || 'Untitled'}”?`}
+          description={
+            <>
+              This removes the event{pendingEvent.media.length > 0 ? ` and its ${itemCountLabel(pendingEvent.media.length)}` : ''} from this gallery. {REVERT_HINT}
+            </>
+          }
+          confirmLabel="Remove event"
+          onConfirm={() => { removeEvent(pendingEvent.id); setPendingRemoveId(null); }}
+          onCancel={() => setPendingRemoveId(null)}
+        />
       )}
-      {events.map((ev, idx) => {
-        const isOpen = expandedEventId === ev.id;
-        return (
-          <div key={ev.id} className="border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
-            <div
-              role="button"
-              tabIndex={0}
-              aria-expanded={isOpen}
-              onKeyDown={(e) => {
-                if (e.target !== e.currentTarget) return;
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedEventId(isOpen ? null : ev.id); }
-              }}
-              onClick={() => setExpandedEventId(isOpen ? null : ev.id)}
-              className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-100 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                {ev.coverImageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={ev.coverImageUrl} alt="" className="w-8 h-8 rounded object-cover flex-shrink-0" />
-                )}
-                <span className="text-xs font-medium text-slate-800 truncate">{ev.title || 'Untitled'}</span>
-                <span className="text-[10px] text-slate-400">({ev.media.length} items)</span>
-              </div>
-              <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-                <button type="button" onClick={(e) => { e.stopPropagation(); moveEvent(idx, -1); }} disabled={idx === 0} className="p-0.5 text-slate-400 hover:text-slate-600 disabled:opacity-30" aria-label="Move up">&#9650;</button>
-                <button type="button" onClick={(e) => { e.stopPropagation(); moveEvent(idx, 1); }} disabled={idx === events.length - 1} className="p-0.5 text-slate-400 hover:text-slate-600 disabled:opacity-30" aria-label="Move down">&#9660;</button>
-                {targetSections && targetSections.length > 0 && onMoveEventToSection && (
-                  <MoveItemToSectionDropdown
-                    targetSections={targetSections}
-                    onMove={(targetSectionId) => onMoveEventToSection(ev.id, targetSectionId)}
-                  />
-                )}
-                <button type="button" onClick={(e) => { e.stopPropagation(); removeEvent(ev.id); }} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50" aria-label="Remove event">
-                  <Trash2 size={12} />
-                </button>
-              </div>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className={groupHeadingClass}>Gallery events</p>
+          {events.length > 1 && <p className={hintClass}>Drag the grip to change the order visitors see.</p>}
+        </div>
+        <Button size="xs" variant="primary" icon={Plus} onClick={addEvent}>Add event</Button>
+      </div>
+      {events.length === 0 ? (
+        <EmptyState icon={Images} action={<Button size="xs" icon={Plus} onClick={addEvent}>Add your first event</Button>}>
+          No events yet. Add an event, then upload photos, videos and recordings into it.
+        </EmptyState>
+      ) : (
+        <SortableList
+          items={events}
+          getId={(ev) => ev.id}
+          onReorder={onChange}
+          noun="event"
+          ariaLabel="Gallery events"
+          getItemLabel={(ev) => ev.title || 'Untitled event'}
+          className="space-y-1.5"
+          onDragStart={(ev) => { if (expandedEventId === ev.id) setExpandedEventId(null); }}
+          renderOverlay={(ev) => (
+            <div className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500"><GripVertical size={16} /></span>
+              <EventThumb url={ev.coverImageUrl} />
+              <span className="text-xs font-medium text-slate-800 truncate flex-1">{ev.title || 'Untitled'}</span>
+              <span className="text-[10px] text-slate-500">{itemCountLabel(ev.media.length)}</span>
             </div>
-            {isOpen && (
-              <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-200">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-0.5">Title</label>
-                  <input
-                    type="text"
-                    className={inputClass}
-                    value={ev.title}
-                    onChange={(e) => {
-                      const title = e.target.value;
-                      updateEvent(ev.id, { title, slug: slugify(title) || 'untitled' });
-                    }}
-                    placeholder="Event title"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-0.5">Description</label>
-                  <textarea rows={2} className={inputClass} value={ev.description ?? ''} onChange={(e) => updateEvent(ev.id, { description: e.target.value })} placeholder="Optional description" />
-                </div>
-                <ImageUploadField
-                  value={ev.coverImageUrl}
-                  onChange={(url) => updateEvent(ev.id, { coverImageUrl: url })}
-                  label="Cover Image"
-                  onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
-                  onBeforeRemove={async (url) => { await deleteR2ObjectByUrl(url); }}
+          )}
+          renderItem={(ev, { handleProps, isDragging }) => {
+            const isOpen = expandedEventId === ev.id && !isDragging;
+            const panelId = `event-${ev.id}-panel`;
+            return (
+              <div className={cx('border rounded-lg bg-white', isOpen ? 'border-slate-300 shadow-sm' : 'border-slate-200')}>
+                <CollapsibleRowHeader
+                  dense
+                  handle={<DragHandle {...handleProps} label={`Reorder event ${ev.title || 'Untitled'}`} isDragging={isDragging} />}
+                  isOpen={isOpen}
+                  onToggle={() => setExpandedEventId(isOpen ? null : ev.id)}
+                  controlsId={panelId}
+                  thumbnail={<EventThumb url={ev.coverImageUrl} />}
+                  title={ev.title || 'Untitled'}
+                  meta={<span className="text-[10px] text-slate-500 shrink-0">{itemCountLabel(ev.media.length)}</span>}
+                  actions={
+                    <>
+                      {targetSections && targetSections.length > 0 && onMoveEventToSection && (
+                        <MoveToMenu
+                          label={`Move ${ev.title || 'event'} to another section`}
+                          heading="Move to section"
+                          targets={targetSections}
+                          onMove={(targetSectionId) => onMoveEventToSection(ev.id, targetSectionId)}
+                        />
+                      )}
+                      <IconButton label={`Remove event ${ev.title || 'Untitled'}`} icon={Trash2} tone="danger" onClick={() => setPendingRemoveId(ev.id)} />
+                    </>
+                  }
                 />
-                <GalleryMediaEditor
-                  items={ev.media}
-                  onChange={(media) => updateEvent(ev.id, { media })}
-                  inputClass={inputClass}
-                  otherEvents={events.filter(e => e.id !== ev.id).map(e => ({ id: e.id, title: e.title }))}
-                  onMoveToEvent={handleMoveMediaToEvent}
-                />
+                {isOpen && (
+                  <div id={panelId} className="px-3 pb-3 pt-3 space-y-3 border-t border-slate-200">
+                    <div>
+                      <label htmlFor={`${panelId}-title`} className={labelClass}>Title</label>
+                      <input
+                        id={`${panelId}-title`}
+                        type="text"
+                        className={inputClass}
+                        value={ev.title}
+                        onChange={(e) => {
+                          const title = e.target.value;
+                          updateEvent(ev.id, { title, slug: slugify(title) || 'untitled' });
+                        }}
+                        placeholder="Event title"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`${panelId}-desc`} className={labelClass}>Description</label>
+                      <textarea id={`${panelId}-desc`} rows={2} className={inputClass} value={ev.description ?? ''} onChange={(e) => updateEvent(ev.id, { description: e.target.value })} placeholder="Optional description" />
+                    </div>
+                    <ImageUploadField
+                      value={ev.coverImageUrl}
+                      onChange={(url) => updateEvent(ev.id, { coverImageUrl: url })}
+                      label="Cover Image"
+                      onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
+                      onBeforeRemove={async (url) => { await deleteR2ObjectByUrl(url); }}
+                    />
+                    <GalleryMediaEditor
+                      items={ev.media}
+                      onChange={(media) => updateEvent(ev.id, { media })}
+                      inputClass={inputClass}
+                      otherEvents={events.filter(e => e.id !== ev.id).map(e => ({ id: e.id, title: e.title }))}
+                      onMoveToEvent={handleMoveMediaToEvent}
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        );
-      })}
+            );
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1065,15 +936,10 @@ function MediaSlotUploadButton({
           e.target.value = '';
         }}
       />
-      <button
-        type="button"
-        disabled={uploading}
-        onClick={() => inputRef.current?.click()}
-        className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors"
-      >
-        <Upload size={10} /> {uploading ? 'Uploading...' : `${hasFile ? 'Replace' : 'Upload'} ${noun.toLowerCase()}`}
-      </button>
-      {error && <span className="text-[10px] text-red-600">{error}</span>}
+      <Button size="xs" icon={Upload} loading={uploading} onClick={() => inputRef.current?.click()}>
+        {uploading ? 'Uploading…' : `${hasFile ? 'Replace' : 'Upload'} ${noun.toLowerCase()}`}
+      </Button>
+      {error && <span role="alert" className="text-[11px] text-red-700">{error}</span>}
     </div>
   );
 }
@@ -1116,40 +982,13 @@ function MoveMediaToEventDropdown({
   otherEvents: { id: string; title: string }[];
   onMove: (itemId: string, targetEventId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-
-  if (otherEvents.length === 0) return null;
-
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-        className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 flex-shrink-0"
-        aria-label="Move to another event"
-        title="Move to another event"
-      >
-        <ArrowRightLeft size={12} />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" aria-hidden onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 z-20 w-48 bg-white rounded-lg shadow-xl border border-slate-200 py-1">
-            <p className="px-3 py-1 text-[9px] font-bold text-slate-500 uppercase">Move to event</p>
-            {otherEvents.map((ev) => (
-              <button
-                key={ev.id}
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onMove(itemId, ev.id); setOpen(false); }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-              >
-                {ev.title}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
+    <MoveToMenu
+      label="Move to another event"
+      heading="Move to event"
+      targets={otherEvents}
+      onMove={(targetEventId) => onMove(itemId, targetEventId)}
+    />
   );
 }
 
@@ -1160,41 +999,7 @@ function MoveItemToSectionDropdown({
   targetSections: { id: string; title: string }[];
   onMove: (targetSectionId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-
-  if (targetSections.length === 0) return null;
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-        className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 flex-shrink-0"
-        aria-label="Move to another section"
-        title="Move to another section"
-      >
-        <ArrowRightLeft size={12} />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" aria-hidden onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 z-20 w-48 bg-white rounded-lg shadow-xl border border-slate-200 py-1">
-            <p className="px-3 py-1 text-[9px] font-bold text-slate-500 uppercase">Move to section</p>
-            {targetSections.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onMove(s.id); setOpen(false); }}
-                className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-              >
-                {s.title}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
+  return <MoveToMenu label="Move to another section" heading="Move to section" targets={targetSections} onMove={onMove} />;
 }
 
 function GalleryMediaEditor({
@@ -1335,13 +1140,27 @@ function GalleryMediaEditor({
     return 'recording';
   };
 
-  const moveItem = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= items.length) return;
-    const next = [...items];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange(next);
+  const mediaThumb = (item: GalleryMediaItem, size = 'w-12 h-12') => {
+    if (item.type === 'image' && item.url) {
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={item.url} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />;
+    }
+    if (item.type === 'video' && item.thumbnailUrl) {
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={item.thumbnailUrl} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />;
+    }
+    if (item.type === 'audio') {
+      return <div className={cx(size, 'rounded bg-red-50 flex items-center justify-center shrink-0')}><Music size={16} className="text-red-400" /></div>;
+    }
+    return (
+      <div className={cx(size, 'rounded bg-slate-100 flex items-center justify-center shrink-0')}>
+        {item.type === 'video' ? <Video size={16} className="text-slate-400" /> : <ImageIcon size={16} className="text-slate-400" />}
+      </div>
+    );
   };
+
+  const describeItem = (item: GalleryMediaItem, idx: number) =>
+    item.caption?.trim() || `${getMediaLabel(item)} ${idx + 1}`;
 
   return (
     <div className="space-y-2">
@@ -1353,8 +1172,8 @@ function GalleryMediaEditor({
           isDeleting={isDeleting}
         />
       )}
-      <div className="flex items-center justify-between">
-        <label className="block text-[10px] font-bold text-slate-700 uppercase">Media Items</label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className={groupHeadingClass}>Media items{items.length > 0 ? ` (${items.length})` : ''}</p>
         <div className="flex gap-1 flex-wrap justify-end">
           <input
             ref={imageInputRef}
@@ -1390,116 +1209,114 @@ function GalleryMediaEditor({
               e.target.value = '';
             }}
           />
-          <button type="button" disabled={addingImage} onClick={() => imageInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <ImageIcon size={10} /> {addingImage ? 'Uploading...' : 'Upload Image'}
-          </button>
-          <button type="button" disabled={addingAudio} onClick={() => audioInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <Music size={10} /> {addingAudio ? 'Uploading...' : 'Upload Recording'}
-          </button>
-          <button type="button" disabled={addingVideo} onClick={() => videoInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <Upload size={10} /> {addingVideo ? (videoUploadProgress ?? 'Uploading...') : 'Upload Videos'}
-          </button>
-          <button type="button" onClick={addVideo} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors">
-            <Video size={10} /> Add Video Link
-          </button>
+          <Button size="xs" icon={ImageIcon} loading={addingImage} onClick={() => imageInputRef.current?.click()}>
+            {addingImage ? 'Uploading…' : 'Image'}
+          </Button>
+          <Button size="xs" icon={Music} loading={addingAudio} onClick={() => audioInputRef.current?.click()}>
+            {addingAudio ? 'Uploading…' : 'Recording'}
+          </Button>
+          <Button size="xs" icon={Upload} loading={addingVideo} onClick={() => videoInputRef.current?.click()}>
+            {addingVideo ? (videoUploadProgress ?? 'Uploading…') : 'Videos'}
+          </Button>
+          <Button size="xs" icon={LinkIcon} onClick={addVideo}>
+            Video link
+          </Button>
         </div>
       </div>
-      {addImageError && <p className="text-[10px] text-red-600">{addImageError}</p>}
-      {items.length === 0 && (
-        <p className="text-[10px] text-slate-500">No media yet.</p>
-      )}
-      {items.map((item, idx) => (
-        <div key={item.id} className="flex items-start gap-2 p-2 border border-slate-200 rounded bg-white">
-          <div className="flex flex-col gap-0.5 pt-1">
-            <button type="button" onClick={() => moveItem(idx, -1)} disabled={idx === 0} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move up">&#9650;</button>
-            <button type="button" onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move down">&#9660;</button>
-          </div>
-          {item.type === 'image' && item.url && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.url} alt="" className="w-12 h-12 rounded object-cover flex-shrink-0" />
+      {addImageError && <p role="alert" className="text-[11px] text-red-700">{addImageError}</p>}
+      {items.length === 0 ? (
+        <EmptyState icon={ImageIcon}>No media yet. Upload images, recordings or videos with the buttons above.</EmptyState>
+      ) : (
+        <SortableList
+          items={items}
+          getId={(item) => item.id}
+          onReorder={onChange}
+          noun="media item"
+          ariaLabel="Media items"
+          getItemLabel={describeItem}
+          className="space-y-1.5"
+          renderOverlay={(item) => (
+            <div className="flex items-center gap-2 p-1.5 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500"><GripVertical size={16} /></span>
+              {mediaThumb(item, 'w-8 h-8')}
+              <span className="text-[10px] font-bold uppercase text-slate-500">{item.type}</span>
+              <span className="text-xs text-slate-800 truncate">{item.caption}</span>
+            </div>
           )}
-          {item.type === 'video' && (
-            item.thumbnailUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={item.thumbnailUrl} alt="" className="w-12 h-12 rounded object-cover flex-shrink-0" />
-            ) : (
-              <div className="w-12 h-12 rounded bg-slate-100 flex items-center justify-center flex-shrink-0">
-                <Video size={16} className="text-slate-400" />
+          renderItem={(item, { handleProps, isDragging, index }) => (
+            <div className="flex items-start gap-2 p-2 border border-slate-200 rounded-lg bg-white">
+              <DragHandle {...handleProps} label={`Reorder ${describeItem(item, index)}`} isDragging={isDragging} className="mt-3" />
+              {mediaThumb(item)}
+              <div className="flex-1 space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-bold uppercase text-slate-500">{item.type}</span>
+                  {item.type === 'audio' && item.duration && (
+                    <span className="text-[10px] text-slate-500">({item.duration})</span>
+                  )}
+                </div>
+                {item.type === 'image' ? (
+                  <ImageUploadField
+                    value={item.url || undefined}
+                    onChange={(url) => updateItem(item.id, { url: url ?? '' })}
+                    label="Image"
+                    compact
+                    hideRemoveButton
+                    onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
+                  />
+                ) : (
+                  <>
+                    <input
+                      type="url"
+                      className={inputClass}
+                      value={item.url}
+                      onChange={(e) => updateItem(item.id, { url: e.target.value })}
+                      placeholder={item.type === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'}
+                      aria-label={item.type === 'audio' ? 'Audio file URL' : 'Video URL'}
+                    />
+                    <MediaSlotUploadButton
+                      kind={item.type === 'audio' ? 'audio' : 'video'}
+                      currentUrl={item.url || undefined}
+                      currentThumbnailUrl={item.thumbnailUrl}
+                      onUploaded={(updates) => updateItem(item.id, updates)}
+                    />
+                  </>
+                )}
+                <input
+                  type="text"
+                  className={inputClass}
+                  value={item.caption ?? ''}
+                  onChange={(e) => updateItem(item.id, { caption: e.target.value })}
+                  placeholder={item.type === 'audio' ? 'Recording title' : 'Caption (optional)'}
+                  aria-label={item.type === 'audio' ? 'Recording title' : 'Caption'}
+                />
+                {item.type === 'video' && (
+                  <>
+                    <input
+                      type="url"
+                      className={inputClass}
+                      value={item.thumbnailUrl ?? ''}
+                      onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })}
+                      placeholder="Thumbnail URL (optional)"
+                      aria-label="Thumbnail URL"
+                    />
+                    <MediaSlotUploadButton
+                      kind="thumbnail"
+                      currentThumbnailUrl={item.thumbnailUrl}
+                      onUploaded={(updates) => updateItem(item.id, updates)}
+                    />
+                  </>
+                )}
               </div>
-            )
-          )}
-          {item.type === 'audio' && (
-            <div className="w-12 h-12 rounded bg-red-50 flex items-center justify-center flex-shrink-0">
-              <Music size={16} className="text-red-400" />
+              <div className="flex flex-col gap-0.5 shrink-0">
+                {otherEvents && otherEvents.length > 0 && onMoveToEvent && (
+                  <MoveMediaToEventDropdown itemId={item.id} otherEvents={otherEvents} onMove={onMoveToEvent} />
+                )}
+                <IconButton label={`Remove ${getMediaLabel(item)}`} icon={Trash2} tone="danger" onClick={() => setPendingRemoveId(item.id)} />
+              </div>
             </div>
           )}
-          <div className="flex-1 space-y-1 min-w-0">
-            <div className="flex items-center gap-1">
-              <span className="text-[9px] font-bold uppercase text-slate-400">{item.type}</span>
-              {item.type === 'audio' && item.duration && (
-                <span className="text-[9px] text-slate-400">({item.duration})</span>
-              )}
-            </div>
-            {item.type === 'image' ? (
-              <ImageUploadField
-                value={item.url || undefined}
-                onChange={(url) => updateItem(item.id, { url: url ?? '' })}
-                label="Image"
-                compact
-                hideRemoveButton
-                onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
-              />
-            ) : (
-              <>
-                <input
-                  type="url"
-                  className={inputClass}
-                  value={item.url}
-                  onChange={(e) => updateItem(item.id, { url: e.target.value })}
-                  placeholder={item.type === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'}
-                />
-                <MediaSlotUploadButton
-                  kind={item.type === 'audio' ? 'audio' : 'video'}
-                  currentUrl={item.url || undefined}
-                  currentThumbnailUrl={item.thumbnailUrl}
-                  onUploaded={(updates) => updateItem(item.id, updates)}
-                />
-              </>
-            )}
-            <input
-              type="text"
-              className={inputClass}
-              value={item.caption ?? ''}
-              onChange={(e) => updateItem(item.id, { caption: e.target.value })}
-              placeholder={item.type === 'audio' ? 'Recording title' : 'Caption (optional)'}
-            />
-            {item.type === 'video' && (
-              <>
-                <input
-                  type="url"
-                  className={inputClass}
-                  value={item.thumbnailUrl ?? ''}
-                  onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })}
-                  placeholder="Thumbnail URL (optional)"
-                />
-                <MediaSlotUploadButton
-                  kind="thumbnail"
-                  currentThumbnailUrl={item.thumbnailUrl}
-                  onUploaded={(updates) => updateItem(item.id, updates)}
-                />
-              </>
-            )}
-          </div>
-          <div className="flex flex-col gap-0.5 flex-shrink-0">
-            {otherEvents && otherEvents.length > 0 && onMoveToEvent && (
-              <MoveMediaToEventDropdown itemId={item.id} otherEvents={otherEvents} onMove={onMoveToEvent} />
-            )}
-            <button type="button" onClick={() => setPendingRemoveId(item.id)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50" aria-label="Remove media item">
-              <X size={12} />
-            </button>
-          </div>
-        </div>
-      ))}
+        />
+      )}
     </div>
   );
 }
@@ -1517,69 +1334,131 @@ function PerformancesEditor({
   targetSections?: { id: string; title: string }[];
   onMoveToSection?: (itemId: string, targetSectionId: string) => void;
 }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
+
   const addItem = () => {
     const id = Math.random().toString(36).substring(2, 11);
     onChange([...items, { id, date: '', title: 'New Performance', venue: '', time: '', description: '', address: '', program: '', ticketUrl: '', ticketInfo: '' }]);
+    setExpandedId(id);
   };
   const updateItem = (idx: number, updates: Partial<PerformanceItem>) => {
     onChange(items.map((it, i) => i === idx ? { ...it, ...updates } : it));
   };
-  const removeItem = (idx: number) => {
-    onChange(items.filter((_, i) => i !== idx));
+  const removeItem = (id: string) => {
+    onChange(items.filter((it) => it.id !== id));
+    if (expandedId === id) setExpandedId(null);
   };
-  const moveItem = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= items.length) return;
-    const next = [...items];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange(next);
-  };
+
+  const pending = items.find((it) => it.id === pendingRemoveId);
+  const summary = (item: PerformanceItem) => [item.date, item.venue].filter(Boolean).join(' · ');
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <label className="text-[10px] font-bold text-slate-700 uppercase">Performance Items</label>
-        <button type="button" onClick={addItem} className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded bg-red-600 text-white hover:bg-red-700 transition-colors">
-          <Plus size={11} /> Add Performance
-        </button>
+      {pending && (
+        <ConfirmDialog
+          title={`Remove “${pending.title || 'Untitled'}”?`}
+          description={`This removes the performance from this section. ${REVERT_HINT}`}
+          confirmLabel="Remove performance"
+          onConfirm={() => { removeItem(pending.id); setPendingRemoveId(null); }}
+          onCancel={() => setPendingRemoveId(null)}
+        />
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <p className={groupHeadingClass}>Performances</p>
+        <Button size="xs" variant="primary" icon={Plus} onClick={addItem}>Add performance</Button>
       </div>
-      {items.length === 0 && <p className="text-xs text-slate-500 py-1">No performances yet.</p>}
-      {items.map((item, idx) => (
-        <div key={item.id} className="border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1.5">
-          <div className="flex items-start gap-2">
-            <div className="flex flex-col gap-0.5 pt-1">
-              <button type="button" onClick={() => moveItem(idx, -1)} disabled={idx === 0} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move up">&#9650;</button>
-              <button type="button" onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move down">&#9660;</button>
+      {items.length === 0 ? (
+        <EmptyState icon={CalendarDays} action={<Button size="xs" icon={Plus} onClick={addItem}>Add a performance</Button>}>
+          No performances yet.
+        </EmptyState>
+      ) : (
+        <SortableList
+          items={items}
+          getId={(it) => it.id}
+          onReorder={onChange}
+          noun="performance"
+          ariaLabel="Performances"
+          getItemLabel={(it) => it.title || 'Untitled performance'}
+          className="space-y-1.5"
+          onDragStart={(it) => { if (expandedId === it.id) setExpandedId(null); }}
+          renderOverlay={(it) => (
+            <div className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500"><GripVertical size={16} /></span>
+              <span className="text-xs font-medium text-slate-800 truncate">{it.title || 'Untitled'}</span>
+              <span className="text-[10px] text-slate-500 truncate">{summary(it)}</span>
             </div>
-            <div className="flex-1 space-y-1.5">
-              <input type="text" className={inputClass} value={item.title} onChange={(e) => updateItem(idx, { title: e.target.value })} placeholder="Performance title" />
-              <div className="flex gap-2">
-                <input type="text" className={inputClass} value={item.date} onChange={(e) => updateItem(idx, { date: e.target.value })} placeholder="Date (e.g. March 15, 2025)" />
-                <input type="text" className={inputClass} value={item.time ?? ''} onChange={(e) => updateItem(idx, { time: e.target.value })} placeholder="Time (e.g. 7:00 PM)" />
-              </div>
-              <input type="text" className={inputClass} value={item.venue ?? ''} onChange={(e) => updateItem(idx, { venue: e.target.value })} placeholder="Venue name" />
-              <input type="text" className={inputClass} value={item.address ?? ''} onChange={(e) => updateItem(idx, { address: e.target.value })} placeholder="Address (for maps link, optional)" />
-              <input type="text" className={inputClass} value={item.description ?? ''} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Description (optional)" />
-              <textarea className={inputClass} rows={2} value={item.program ?? ''} onChange={(e) => updateItem(idx, { program: e.target.value })} placeholder="Program / pieces (one per line, optional)" />
-              <div className="flex gap-2">
-                <input type="text" className={inputClass} value={item.ticketUrl ?? ''} onChange={(e) => updateItem(idx, { ticketUrl: e.target.value })} placeholder="Ticket / RSVP URL (optional)" />
-                <input type="text" className={inputClass} value={item.ticketInfo ?? ''} onChange={(e) => updateItem(idx, { ticketInfo: e.target.value })} placeholder="Ticket info text (optional)" />
-              </div>
-            </div>
-            <div className="flex flex-col gap-0.5 flex-shrink-0">
-              {targetSections && targetSections.length > 0 && onMoveToSection && (
-                <MoveItemToSectionDropdown
-                  targetSections={targetSections}
-                  onMove={(targetSectionId) => onMoveToSection(item.id, targetSectionId)}
+          )}
+          renderItem={(item, { handleProps, isDragging, index: idx }) => {
+            const isOpen = expandedId === item.id && !isDragging;
+            const panelId = `perf-${item.id}-panel`;
+            return (
+              <div className={cx('border rounded-lg bg-white', isOpen ? 'border-slate-300 shadow-sm' : 'border-slate-200')}>
+                <CollapsibleRowHeader
+                  dense
+                  handle={<DragHandle {...handleProps} label={`Reorder ${item.title || 'performance'}`} isDragging={isDragging} />}
+                  isOpen={isOpen}
+                  onToggle={() => setExpandedId(isOpen ? null : item.id)}
+                  controlsId={panelId}
+                  title={item.title || 'Untitled'}
+                  meta={summary(item) ? <span className="text-[10px] text-slate-500 truncate">{summary(item)}</span> : undefined}
+                  actions={
+                    <>
+                      {targetSections && targetSections.length > 0 && onMoveToSection && (
+                        <MoveItemToSectionDropdown
+                          targetSections={targetSections}
+                          onMove={(targetSectionId) => onMoveToSection(item.id, targetSectionId)}
+                        />
+                      )}
+                      <IconButton label={`Remove ${item.title || 'performance'}`} icon={Trash2} tone="danger" onClick={() => setPendingRemoveId(item.id)} />
+                    </>
+                  }
                 />
-              )}
-              <button type="button" onClick={() => removeItem(idx)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0" aria-label="Remove performance">
-                <Trash2 size={12} />
-              </button>
-            </div>
-          </div>
-        </div>
-      ))}
+                {isOpen && (
+                  <div id={panelId} className="px-3 pb-3 pt-3 border-t border-slate-200 grid grid-cols-2 gap-2">
+                    <div className="col-span-2">
+                      <label className={labelClass} htmlFor={`${panelId}-title`}>Title</label>
+                      <input id={`${panelId}-title`} type="text" className={inputClass} value={item.title} onChange={(e) => updateItem(idx, { title: e.target.value })} placeholder="Performance title" />
+                    </div>
+                    <div>
+                      <label className={labelClass} htmlFor={`${panelId}-date`}>Date</label>
+                      <input id={`${panelId}-date`} type="text" className={inputClass} value={item.date} onChange={(e) => updateItem(idx, { date: e.target.value })} placeholder="March 15, 2025" />
+                    </div>
+                    <div>
+                      <label className={labelClass} htmlFor={`${panelId}-time`}>Time</label>
+                      <input id={`${panelId}-time`} type="text" className={inputClass} value={item.time ?? ''} onChange={(e) => updateItem(idx, { time: e.target.value })} placeholder="7:00 PM" />
+                    </div>
+                    <div className="col-span-2">
+                      <label className={labelClass} htmlFor={`${panelId}-venue`}>Venue</label>
+                      <input id={`${panelId}-venue`} type="text" className={inputClass} value={item.venue ?? ''} onChange={(e) => updateItem(idx, { venue: e.target.value })} placeholder="Venue name" />
+                    </div>
+                    <div className="col-span-2">
+                      <label className={labelClass} htmlFor={`${panelId}-address`}>Address</label>
+                      <input id={`${panelId}-address`} type="text" className={inputClass} value={item.address ?? ''} onChange={(e) => updateItem(idx, { address: e.target.value })} placeholder="For the maps link (optional)" />
+                    </div>
+                    <div className="col-span-2">
+                      <label className={labelClass} htmlFor={`${panelId}-desc`}>Description</label>
+                      <input id={`${panelId}-desc`} type="text" className={inputClass} value={item.description ?? ''} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Optional" />
+                    </div>
+                    <div className="col-span-2">
+                      <label className={labelClass} htmlFor={`${panelId}-program`}>Program</label>
+                      <textarea id={`${panelId}-program`} className={inputClass} rows={2} value={item.program ?? ''} onChange={(e) => updateItem(idx, { program: e.target.value })} placeholder="One piece per line (optional)" />
+                    </div>
+                    <div>
+                      <label className={labelClass} htmlFor={`${panelId}-ticketurl`}>Ticket / RSVP URL</label>
+                      <input id={`${panelId}-ticketurl`} type="text" className={inputClass} value={item.ticketUrl ?? ''} onChange={(e) => updateItem(idx, { ticketUrl: e.target.value })} placeholder="Optional" />
+                    </div>
+                    <div>
+                      <label className={labelClass} htmlFor={`${panelId}-ticketinfo`}>Ticket info</label>
+                      <input id={`${panelId}-ticketinfo`} type="text" className={inputClass} value={item.ticketInfo ?? ''} onChange={(e) => updateItem(idx, { ticketInfo: e.target.value })} placeholder="Optional" />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1656,15 +1535,14 @@ function DownloadItemUploadButton({
     <div className="flex flex-wrap items-center gap-1.5 mt-1">
       <input ref={audioRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleAudio(f); e.target.value = ''; }} />
       <input ref={docRef} type="file" accept=".pdf,.xlsx,.xls,.docx,.doc,.html,.txt,.csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleDoc(f); e.target.value = ''; }} />
-      <button type="button" disabled={uploading} onClick={() => audioRef.current?.click()}
-        className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-        <Upload size={10} /> {uploading ? 'Uploading...' : 'Upload Audio'}
-      </button>
-      <button type="button" disabled={uploading} onClick={() => docRef.current?.click()}
-        className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-        <Upload size={10} /> {uploading ? 'Uploading...' : 'Upload Document'}
-      </button>
-      {error && <span className="text-[10px] text-red-600">{error}</span>}
+      <Button size="xs" icon={Music} disabled={uploading} onClick={() => audioRef.current?.click()}>
+        Upload audio
+      </Button>
+      <Button size="xs" icon={FileText} disabled={uploading} onClick={() => docRef.current?.click()}>
+        Upload document
+      </Button>
+      {uploading && <span className="text-[11px] text-slate-500 inline-flex items-center gap-1"><Upload size={11} className="animate-pulse" /> Uploading…</span>}
+      {error && <span role="alert" className="text-[11px] text-red-700">{error}</span>}
     </div>
   );
 }
@@ -1814,17 +1692,19 @@ function MediaHubItemsEditor({
     }
   };
 
-  const moveItem = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= items.length) return;
-    const next = [...items];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange(next);
-  };
-
   const acceptType = mediaType === 'audio' ? 'audio/*' : 'video/mp4,video/webm,video/quicktime,.mov,.m4v';
-  const iconComp = mediaType === 'audio' ? <Music size={10} /> : <Video size={10} />;
   const typeLabel = mediaType === 'audio' ? 'Recording' : 'Video';
+
+  const thumb = (item: GalleryMediaItem, size = 'w-12 h-12') =>
+    mediaType === 'video' && item.thumbnailUrl ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={item.thumbnailUrl} alt="" className={cx(size, 'rounded object-cover shrink-0 ring-1 ring-slate-900/5')} />
+    ) : (
+      <div className={cx(size, 'rounded flex items-center justify-center shrink-0', mediaType === 'audio' ? 'bg-red-50' : 'bg-slate-100')}>
+        {mediaType === 'audio' ? <Music size={16} className="text-red-400" /> : <Video size={16} className="text-slate-400" />}
+      </div>
+    );
+  const describe = (item: GalleryMediaItem, idx: number) => item.caption?.trim() || `${typeLabel.toLowerCase()} ${idx + 1}`;
 
   return (
     <div className="space-y-2">
@@ -1836,8 +1716,8 @@ function MediaHubItemsEditor({
           isDeleting={isDeleting}
         />
       )}
-      <div className="flex items-center justify-between">
-        <label className="block text-[10px] font-bold text-slate-700 uppercase">{typeLabel}s</label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className={groupHeadingClass}>{typeLabel}s{items.length > 0 ? ` (${items.length})` : ''}</p>
         <div className="flex gap-1">
           <input ref={fileInputRef} type="file" accept={acceptType} multiple={mediaType === 'video'} className="hidden" onChange={(e) => {
             if (mediaType === 'video') {
@@ -1849,69 +1729,74 @@ function MediaHubItemsEditor({
             }
             e.target.value = '';
           }} />
-          <button type="button" disabled={uploading} onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            {iconComp} {uploading ? (uploadProgress ?? 'Uploading...') : (mediaType === 'video' ? 'Upload Videos' : `Upload ${typeLabel}`)}
-          </button>
+          <Button size="xs" variant="primary" icon={mediaType === 'audio' ? Music : Upload} loading={uploading} onClick={() => fileInputRef.current?.click()}>
+            {uploading ? (uploadProgress ?? 'Uploading…') : (mediaType === 'video' ? 'Upload videos' : `Upload ${typeLabel.toLowerCase()}`)}
+          </Button>
           {mediaType === 'video' && (
-            <button type="button" onClick={addUrlItem} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors">
-              <Video size={10} /> Add Video Link
-            </button>
+            <Button size="xs" icon={LinkIcon} onClick={addUrlItem}>Video link</Button>
           )}
         </div>
       </div>
-      {error && <p className="text-[10px] text-red-600">{error}</p>}
-      {items.length === 0 && <p className="text-[10px] text-slate-500">No {typeLabel.toLowerCase()}s yet.</p>}
-      {items.map((item, idx) => (
-        <div key={item.id} className="flex items-start gap-2 p-2 border border-slate-200 rounded bg-white">
-          <div className="flex flex-col gap-0.5 pt-1">
-            <button type="button" onClick={() => moveItem(idx, -1)} disabled={idx === 0} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move up">&#9650;</button>
-            <button type="button" onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} className="text-slate-400 hover:text-slate-600 disabled:opacity-30 text-[8px]" aria-label="Move down">&#9660;</button>
-          </div>
-          {mediaType === 'video' && item.thumbnailUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.thumbnailUrl} alt="" className="w-12 h-12 rounded object-cover flex-shrink-0" />
-          ) : (
-            <div className={`w-12 h-12 rounded flex items-center justify-center flex-shrink-0 ${mediaType === 'audio' ? 'bg-red-50' : 'bg-slate-100'}`}>
-              {mediaType === 'audio' ? <Music size={16} className="text-red-400" /> : <Video size={16} className="text-slate-400" />}
+      {error && <p role="alert" className="text-[11px] text-red-700">{error}</p>}
+      {items.length === 0 ? (
+        <EmptyState icon={mediaType === 'audio' ? Music : Video}>No {typeLabel.toLowerCase()}s yet.</EmptyState>
+      ) : (
+        <SortableList
+          items={items}
+          getId={(item) => item.id}
+          onReorder={onChange}
+          noun={typeLabel.toLowerCase()}
+          ariaLabel={`${typeLabel}s`}
+          getItemLabel={describe}
+          className="space-y-1.5"
+          renderOverlay={(item) => (
+            <div className="flex items-center gap-2 p-1.5 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500"><GripVertical size={16} /></span>
+              {thumb(item, 'w-8 h-8')}
+              <span className="text-xs text-slate-800 truncate">{item.caption || typeLabel}</span>
             </div>
           )}
-          <div className="flex-1 space-y-1 min-w-0">
-            <div className="flex items-center gap-1">
-              <span className="text-[9px] font-bold uppercase text-slate-400">{mediaType}</span>
-              {item.duration && <span className="text-[9px] text-slate-400">({item.duration})</span>}
-            </div>
-            <input type="url" className={inputClass} value={item.url} onChange={(e) => updateItem(item.id, { url: e.target.value })} placeholder={mediaType === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'} />
-            <MediaSlotUploadButton
-              kind={mediaType}
-              currentUrl={item.url || undefined}
-              currentThumbnailUrl={item.thumbnailUrl}
-              onUploaded={(updates) => updateItem(item.id, updates)}
-            />
-            <input type="text" className={inputClass} value={item.caption ?? ''} onChange={(e) => updateItem(item.id, { caption: e.target.value })} placeholder={mediaType === 'audio' ? 'Recording title' : 'Video title'} />
-            {mediaType === 'video' && (
-              <>
-                <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional)" />
+          renderItem={(item, { handleProps, isDragging, index }) => (
+            <div className="flex items-start gap-2 p-2 border border-slate-200 rounded-lg bg-white">
+              <DragHandle {...handleProps} label={`Reorder ${describe(item, index)}`} isDragging={isDragging} className="mt-3" />
+              {thumb(item)}
+              <div className="flex-1 space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] font-bold uppercase text-slate-500">{mediaType}</span>
+                  {item.duration && <span className="text-[10px] text-slate-500">({item.duration})</span>}
+                </div>
+                <input type="text" className={inputClass} value={item.caption ?? ''} onChange={(e) => updateItem(item.id, { caption: e.target.value })} placeholder={mediaType === 'audio' ? 'Recording title' : 'Video title'} aria-label={mediaType === 'audio' ? 'Recording title' : 'Video title'} />
+                <input type="url" className={inputClass} value={item.url} onChange={(e) => updateItem(item.id, { url: e.target.value })} placeholder={mediaType === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'} aria-label={mediaType === 'audio' ? 'Audio file URL' : 'Video URL'} />
                 <MediaSlotUploadButton
-                  kind="thumbnail"
+                  kind={mediaType}
+                  currentUrl={item.url || undefined}
                   currentThumbnailUrl={item.thumbnailUrl}
                   onUploaded={(updates) => updateItem(item.id, updates)}
                 />
-              </>
-            )}
-          </div>
-          <div className="flex flex-col gap-0.5 flex-shrink-0">
-            {targetSections && targetSections.length > 0 && onMoveToSection && (
-              <MoveItemToSectionDropdown
-                targetSections={targetSections}
-                onMove={(targetSectionId) => onMoveToSection(item.id, targetSectionId)}
-              />
-            )}
-            <button type="button" onClick={() => setPendingRemoveId(item.id)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0" aria-label={`Remove ${typeLabel.toLowerCase()}`}>
-              <X size={12} />
-            </button>
-          </div>
-        </div>
-      ))}
+                {mediaType === 'video' && (
+                  <>
+                    <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional)" aria-label="Thumbnail URL" />
+                    <MediaSlotUploadButton
+                      kind="thumbnail"
+                      currentThumbnailUrl={item.thumbnailUrl}
+                      onUploaded={(updates) => updateItem(item.id, updates)}
+                    />
+                  </>
+                )}
+              </div>
+              <div className="flex flex-col gap-0.5 shrink-0">
+                {targetSections && targetSections.length > 0 && onMoveToSection && (
+                  <MoveItemToSectionDropdown
+                    targetSections={targetSections}
+                    onMove={(targetSectionId) => onMoveToSection(item.id, targetSectionId)}
+                  />
+                )}
+                <IconButton label={`Remove ${typeLabel.toLowerCase()}`} icon={Trash2} tone="danger" onClick={() => setPendingRemoveId(item.id)} />
+              </div>
+            </div>
+          )}
+        />
+      )}
     </div>
   );
 }
@@ -1985,120 +1870,177 @@ function DownloadsEditor({
     updateGroupItem(gIdx, iIdx, { links: (item.links ?? []).filter((_, i) => i !== lIdx) });
   };
 
+  const [pendingRemove, setPendingRemove] = useState<
+    { kind: 'item'; idx: number } | { kind: 'group'; idx: number } | { kind: 'groupItem'; gIdx: number; iIdx: number } | null
+  >(null);
+
+  const confirmCopy = (() => {
+    if (!pendingRemove) return null;
+    if (pendingRemove.kind === 'item') {
+      return { title: `Remove “${items[pendingRemove.idx]?.label || 'item'}”?`, confirm: 'Remove item', run: () => removeItem(pendingRemove.idx) };
+    }
+    if (pendingRemove.kind === 'group') {
+      const g = groups[pendingRemove.idx];
+      const n = g?.items.length ?? 0;
+      return {
+        title: `Remove group “${g?.title || 'Untitled'}”?`,
+        extra: n > 0 ? ` It contains ${n} item${n === 1 ? '' : 's'}.` : '',
+        confirm: 'Remove group',
+        run: () => removeGroup(pendingRemove.idx),
+      };
+    }
+    const it = groups[pendingRemove.gIdx]?.items[pendingRemove.iIdx];
+    return { title: `Remove “${it?.label || 'item'}”?`, confirm: 'Remove item', run: () => removeGroupItem(pendingRemove.gIdx, pendingRemove.iIdx) };
+  })();
+
+  const rowOverlay = (label: string) => (
+    <div className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-300 rounded-lg">
+      <span className="text-slate-500"><GripVertical size={16} /></span>
+      <span className="text-xs font-medium text-slate-800 truncate">{label || 'Untitled'}</span>
+    </div>
+  );
+
   return (
     <div className="space-y-3 pb-2">
-      <div className="flex items-center gap-2">
-        <label className="text-[10px] font-bold text-slate-700 uppercase">Mode</label>
-        <div className="flex gap-1">
-          {(['flat', 'grouped'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors ${
-                mode === m ? 'border-red-600 bg-red-600 text-white' : 'border-slate-300 text-slate-700 hover:border-slate-400'
-              }`}
-            >
-              {m === 'flat' ? 'Flat List' : 'Grouped List'}
-            </button>
-          ))}
-        </div>
+      {confirmCopy && (
+        <ConfirmDialog
+          title={confirmCopy.title}
+          description={`${'extra' in confirmCopy ? confirmCopy.extra ?? '' : ''} ${REVERT_HINT}`.trim()}
+          confirmLabel={confirmCopy.confirm}
+          onConfirm={() => { confirmCopy.run(); setPendingRemove(null); }}
+          onCancel={() => setPendingRemove(null)}
+        />
+      )}
+      <div className="flex items-center gap-3">
+        <span className={groupHeadingClass}>Mode</span>
+        <SegmentedControl
+          ariaLabel="List mode"
+          size="xs"
+          value={mode}
+          onChange={setMode}
+          options={[{ value: 'flat' as const, label: 'Flat list' }, { value: 'grouped' as const, label: 'Grouped list' }]}
+        />
       </div>
 
       {mode === 'flat' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-[10px] font-bold text-slate-700 uppercase">Items</label>
-            <button type="button" onClick={addItem} className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded bg-red-600 text-white hover:bg-red-700 transition-colors">
-              <Plus size={11} /> Add Item
-            </button>
+            <p className={groupHeadingClass}>Items</p>
+            <Button size="xs" variant="primary" icon={Plus} onClick={addItem}>Add item</Button>
           </div>
-          {items.length === 0 && <p className="text-xs text-slate-500 py-1">No items yet.</p>}
-          {items.map((item, idx) => (
-            <div key={idx} className="border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1.5">
-              <div className="flex items-start gap-2">
-                <div className="flex-1 space-y-1.5">
-                  <input type="text" className={inputClass} value={item.label} onChange={(e) => updateItem(idx, { label: e.target.value })} placeholder="Label" />
-                  <input type="url" className={inputClass} value={item.url ?? ''} onChange={(e) => updateItem(idx, { url: e.target.value })} placeholder="URL (or upload below)" />
-                  <input type="text" className={inputClass} value={item.description ?? ''} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Description (optional)" />
-                  <div className="flex gap-2">
-                    <input type="text" className={inputClass} value={item.fileSize ?? ''} onChange={(e) => updateItem(idx, { fileSize: e.target.value })} placeholder="File size" />
-                    <input type="text" className={inputClass} value={item.duration ?? ''} onChange={(e) => updateItem(idx, { duration: e.target.value })} placeholder="Duration" />
+          {items.length === 0 ? (
+            <EmptyState icon={FileText}>No items yet.</EmptyState>
+          ) : (
+            <SortableList
+              items={items}
+              getId={(_, idx) => `dl-${idx}`}
+              onReorder={(next) => onUpdate({ downloadItems: next })}
+              noun="item"
+              ariaLabel="Download items"
+              getItemLabel={(it) => it.label}
+              className="space-y-1.5"
+              renderOverlay={(it) => rowOverlay(it.label)}
+              renderItem={(item, { handleProps, isDragging, index: idx }) => (
+                <div className="flex items-start gap-2 p-2 border border-slate-200 rounded-lg bg-white">
+                  <DragHandle {...handleProps} label={`Reorder ${item.label || 'item'}`} isDragging={isDragging} className="mt-1.5" />
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <input type="text" className={inputClass} value={item.label} onChange={(e) => updateItem(idx, { label: e.target.value })} placeholder="Label" aria-label="Label" />
+                    <input type="url" className={inputClass} value={item.url ?? ''} onChange={(e) => updateItem(idx, { url: e.target.value })} placeholder="URL (or upload below)" aria-label="URL" />
+                    <input type="text" className={inputClass} value={item.description ?? ''} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Description (optional)" aria-label="Description" />
+                    <div className="flex gap-2">
+                      <input type="text" className={inputClass} value={item.fileSize ?? ''} onChange={(e) => updateItem(idx, { fileSize: e.target.value })} placeholder="File size" aria-label="File size" />
+                      <input type="text" className={inputClass} value={item.duration ?? ''} onChange={(e) => updateItem(idx, { duration: e.target.value })} placeholder="Duration" aria-label="Duration" />
+                    </div>
+                    <DownloadItemUploadButton idx={idx} onUploaded={updateItem} currentUrl={item.url} />
                   </div>
-                  <DownloadItemUploadButton idx={idx} onUploaded={updateItem} currentUrl={item.url} />
+                  <div className="flex flex-col gap-0.5 shrink-0">
+                    {targetSections && targetSections.length > 0 && onMoveItemToSection && (
+                      <MoveItemToSectionDropdown
+                        targetSections={targetSections}
+                        onMove={(targetSectionId) => onMoveItemToSection(idx, targetSectionId)}
+                      />
+                    )}
+                    <IconButton label={`Remove ${item.label || 'item'}`} icon={Trash2} tone="danger" onClick={() => setPendingRemove({ kind: 'item', idx })} />
+                  </div>
                 </div>
-                <div className="flex flex-col gap-0.5 flex-shrink-0">
-                  {targetSections && targetSections.length > 0 && onMoveItemToSection && (
-                    <MoveItemToSectionDropdown
-                      targetSections={targetSections}
-                      onMove={(targetSectionId) => onMoveItemToSection(idx, targetSectionId)}
-                    />
-                  )}
-                  <button type="button" onClick={() => removeItem(idx)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0" aria-label="Remove item">
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+              )}
+            />
+          )}
         </div>
       )}
 
       {mode === 'grouped' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <label className="text-[10px] font-bold text-slate-700 uppercase">Groups</label>
-            <button type="button" onClick={addGroup} className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded bg-red-600 text-white hover:bg-red-700 transition-colors">
-              <Plus size={11} /> Add Group
-            </button>
+            <p className={groupHeadingClass}>Groups</p>
+            <Button size="xs" variant="primary" icon={Plus} onClick={addGroup}>Add group</Button>
           </div>
-          {groups.length === 0 && <p className="text-xs text-slate-500 py-1">No groups yet.</p>}
-          {groups.map((group, gIdx) => (
-            <div key={gIdx} className="border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
-              <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200">
-                <input type="text" className={`${inputClass} flex-1`} value={group.title} onChange={(e) => updateGroup(gIdx, { title: e.target.value })} placeholder="Group title (e.g. 2024-2025)" />
-                <button type="button" onClick={() => removeGroup(gIdx)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0" aria-label="Remove group">
-                  <Trash2 size={12} />
-                </button>
-              </div>
-              <div className="px-3 py-2 space-y-2">
-                {group.items.length === 0 && <p className="text-[10px] text-slate-500">No items in this group.</p>}
-                {group.items.map((item, iIdx) => (
-                  <div key={iIdx} className="border border-slate-200 rounded p-2 bg-white space-y-1.5">
-                    <div className="flex items-start gap-2">
-                      <div className="flex-1 space-y-1.5">
-                        <input type="text" className={inputClass} value={item.label} onChange={(e) => updateGroupItem(gIdx, iIdx, { label: e.target.value })} placeholder="Label (e.g. Jan 22, 2015)" />
-                        <input type="url" className={inputClass} value={item.url ?? ''} onChange={(e) => updateGroupItem(gIdx, iIdx, { url: e.target.value })} placeholder="URL (or leave empty for multi-link)" />
-                        <DownloadItemUploadButton idx={iIdx} onUploaded={(i, updates) => updateGroupItem(gIdx, i, updates)} currentUrl={item.url} />
-                        {item.description !== undefined && (
-                          <input type="text" className={inputClass} value={item.description} onChange={(e) => updateGroupItem(gIdx, iIdx, { description: e.target.value })} placeholder="Description" />
-                        )}
-                      </div>
-                      <button type="button" onClick={() => removeGroupItem(gIdx, iIdx)} className="p-1 rounded text-red-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0" aria-label="Remove item">
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                    <div className="pl-2 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[9px] font-bold text-slate-400 uppercase">Links</span>
-                        <button type="button" onClick={() => addItemLink(gIdx, iIdx)} className="text-[10px] text-red-600 hover:text-red-700 font-medium">+ Add Link</button>
-                      </div>
-                      {(item.links ?? []).map((link, lIdx) => (
-                        <div key={lIdx} className="flex items-center gap-1">
-                          <input type="text" className={`${inputClass} w-24`} value={link.label} onChange={(e) => updateItemLink(gIdx, iIdx, lIdx, { label: e.target.value })} placeholder="Label" />
-                          <input type="url" className={`${inputClass} flex-1`} value={link.url} onChange={(e) => updateItemLink(gIdx, iIdx, lIdx, { url: e.target.value })} placeholder="URL" />
-                          <button type="button" onClick={() => removeItemLink(gIdx, iIdx, lIdx)} className="p-0.5 text-red-400 hover:text-red-600" aria-label="Remove link"><X size={12} /></button>
-                        </div>
-                      ))}
-                    </div>
+          {groups.length === 0 ? (
+            <EmptyState icon={LayoutList}>No groups yet.</EmptyState>
+          ) : (
+            <SortableList
+              items={groups}
+              getId={(_, gIdx) => `dlg-${gIdx}`}
+              onReorder={(next) => onUpdate({ downloadGroups: next })}
+              noun="group"
+              ariaLabel="Download groups"
+              getItemLabel={(g) => g.title}
+              className="space-y-2"
+              renderOverlay={(g) => rowOverlay(g.title)}
+              renderItem={(group, { handleProps, isDragging, index: gIdx }) => (
+                <div className="border border-slate-200 rounded-lg bg-slate-50/60">
+                  <div className="flex items-center gap-1.5 px-2 py-2 border-b border-slate-200">
+                    <DragHandle {...handleProps} label={`Reorder group ${group.title || 'Untitled'}`} isDragging={isDragging} />
+                    <input type="text" className={`${inputClass} flex-1`} value={group.title} onChange={(e) => updateGroup(gIdx, { title: e.target.value })} placeholder="Group title (e.g. 2024-2025)" aria-label="Group title" />
+                    <IconButton label={`Remove group ${group.title || 'Untitled'}`} icon={Trash2} tone="danger" onClick={() => setPendingRemove({ kind: 'group', idx: gIdx })} />
                   </div>
-                ))}
-                <button type="button" onClick={() => addGroupItem(gIdx)} className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors">
-                  <Plus size={10} /> Add Item
-                </button>
-              </div>
-            </div>
-          ))}
+                  <div className="px-2 py-2 space-y-2">
+                    {group.items.length === 0 && <p className={cx(hintClass, 'px-1')}>No items in this group.</p>}
+                    <SortableList
+                      items={group.items}
+                      getId={(_, iIdx) => `dlg-${gIdx}-i-${iIdx}`}
+                      onReorder={(next) => updateGroup(gIdx, { items: next })}
+                      noun="item"
+                      ariaLabel={`Items in ${group.title || 'group'}`}
+                      getItemLabel={(it) => it.label}
+                      className="space-y-1.5"
+                      renderOverlay={(it) => rowOverlay(it.label)}
+                      renderItem={(item, { handleProps: itemHandle, isDragging: itemDragging, index: iIdx }) => (
+                        <div className="border border-slate-200 rounded-lg p-2 bg-white space-y-1.5">
+                          <div className="flex items-start gap-2">
+                            <DragHandle {...itemHandle} label={`Reorder ${item.label || 'item'}`} isDragging={itemDragging} className="mt-1.5" />
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                              <input type="text" className={inputClass} value={item.label} onChange={(e) => updateGroupItem(gIdx, iIdx, { label: e.target.value })} placeholder="Label (e.g. Jan 22, 2015)" aria-label="Label" />
+                              <input type="url" className={inputClass} value={item.url ?? ''} onChange={(e) => updateGroupItem(gIdx, iIdx, { url: e.target.value })} placeholder="URL (or leave empty for multi-link)" aria-label="URL" />
+                              <DownloadItemUploadButton idx={iIdx} onUploaded={(i, updates) => updateGroupItem(gIdx, i, updates)} currentUrl={item.url} />
+                              {item.description !== undefined && (
+                                <input type="text" className={inputClass} value={item.description} onChange={(e) => updateGroupItem(gIdx, iIdx, { description: e.target.value })} placeholder="Description" aria-label="Description" />
+                              )}
+                            </div>
+                            <IconButton label={`Remove ${item.label || 'item'}`} icon={Trash2} tone="danger" onClick={() => setPendingRemove({ kind: 'groupItem', gIdx, iIdx })} />
+                          </div>
+                          <div className="pl-8 space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Links</span>
+                              <Button size="xs" variant="ghost" icon={Plus} onClick={() => addItemLink(gIdx, iIdx)}>Add link</Button>
+                            </div>
+                            {(item.links ?? []).map((link, lIdx) => (
+                              <div key={lIdx} className="flex items-center gap-1">
+                                <input type="text" className={inputClass.replace('w-full', 'w-24 shrink-0')} value={link.label} onChange={(e) => updateItemLink(gIdx, iIdx, lIdx, { label: e.target.value })} placeholder="Label" aria-label="Link label" />
+                                <input type="url" className={`${inputClass} flex-1`} value={link.url} onChange={(e) => updateItemLink(gIdx, iIdx, lIdx, { url: e.target.value })} placeholder="URL" aria-label="Link URL" />
+                                <IconButton label="Remove link" icon={X} tone="danger" onClick={() => removeItemLink(gIdx, iIdx, lIdx)} />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    />
+                    <Button size="xs" icon={Plus} onClick={() => addGroupItem(gIdx)}>Add item</Button>
+                  </div>
+                </div>
+              )}
+            />
+          )}
         </div>
       )}
     </div>
@@ -2125,6 +2067,9 @@ function ImageUploadField({
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
 
   const handleFile = async (file: File) => {
     setError(null);
@@ -2147,32 +2092,71 @@ function ImageUploadField({
     }
   };
 
-  const handleRemoveClick = async () => {
+  const handleRemoveClick = () => {
     if (!value) return;
     if (onBeforeRemove) {
-      const ok = window.confirm('Delete this image? It will be permanently removed from storage. This can\'t be undone.');
-      if (!ok) return;
-      await onBeforeRemove(value);
+      setConfirmingRemove(true);
+      return;
     }
     onChange(undefined);
   };
 
+  const confirmRemove = async () => {
+    if (!value) { setConfirmingRemove(false); return; }
+    setRemoving(true);
+    try {
+      if (onBeforeRemove) await onBeforeRemove(value);
+      onChange(undefined);
+    } finally {
+      setRemoving(false);
+      setConfirmingRemove(false);
+    }
+  };
+
+  const isImageFile = (f: File | undefined) => !!f && /^image\/(jpeg|png|gif|webp)$/.test(f.type);
+
   return (
-    <div>
-      {!compact && <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">{label ?? 'Image'}</label>}
+    <div
+      onDragOver={(e) => {
+        if (uploading || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragOver(false);
+        const f = e.dataTransfer.files?.[0];
+        if (isImageFile(f)) handleFile(f!);
+        else if (f) setError('Please drop a JPG, PNG, GIF or WebP image.');
+      }}
+      className={cx('rounded-lg transition-shadow', dragOver && 'ring-2 ring-red-600/40 ring-offset-2')}
+    >
+      {confirmingRemove && (
+        <ConfirmDialog
+          title="Delete this image?"
+          description="It will be permanently removed from storage. This can't be undone."
+          confirmLabel="Delete image"
+          busy={removing}
+          busyLabel="Deleting…"
+          onConfirm={confirmRemove}
+          onCancel={() => setConfirmingRemove(false)}
+        />
+      )}
+      {!compact && <span className={labelClass}>{label ?? 'Image'}</span>}
       {value && (
         <div className={`relative ${compact ? 'mb-1' : 'mb-2'} rounded-lg overflow-hidden border border-slate-200 bg-slate-50`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={value} alt="" className={`w-full ${compact ? 'h-16' : 'h-24'} object-cover`} />
           {!hideRemoveButton && (
-            <button
-              type="button"
+            <IconButton
+              label="Remove image"
+              icon={Trash2}
+              tone="danger"
               onClick={handleRemoveClick}
-              className="absolute top-1 right-1 p-1 bg-white/90 rounded-full text-slate-600 hover:text-red-600 shadow-sm"
-              aria-label="Remove image"
-            >
-              <X size={12} />
-            </button>
+              className="absolute top-1 right-1 bg-white/90 shadow-sm"
+            />
           )}
         </div>
       )}
@@ -2187,16 +2171,13 @@ function ImageUploadField({
           e.target.value = '';
         }}
       />
-      <button
-        type="button"
-        disabled={uploading}
-        onClick={() => fileRef.current?.click()}
-        className={`flex items-center gap-1.5 ${compact ? 'px-2 py-1 text-[10px]' : 'px-3 py-1.5 text-xs'} font-medium rounded-lg border border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors`}
-      >
-        <Upload size={compact ? 10 : 13} />
-        {uploading ? 'Uploading...' : value ? 'Replace' : 'Upload'}
-      </button>
-      {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size={compact ? 'xs' : 'sm'} icon={Upload} loading={uploading} onClick={() => fileRef.current?.click()}>
+          {uploading ? 'Uploading…' : value ? 'Replace' : 'Upload'}
+        </Button>
+        {!compact && !uploading && <span className={hintClass}>or drop an image here</span>}
+      </div>
+      {error && <p role="alert" className="text-[11px] text-red-700 mt-1">{error}</p>}
     </div>
   );
 }
@@ -2212,16 +2193,8 @@ interface SectionEditorProps {
 
 export function SectionEditor({ sections, onChange, currentPageId, allPages, onMoveSection, onMoveSectionToNewPage }: SectionEditorProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [showAddMenu, setShowAddMenu] = useState(false);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 4 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
 
   const updateSection = (id: string, updates: Partial<PageSection>) => {
     onChange(
@@ -2299,7 +2272,6 @@ export function SectionEditor({ sections, onChange, currentPageId, allPages, onM
     };
     onChange([...sections, newSection]);
     setExpandedId(id);
-    setShowAddMenu(false);
   };
 
   const removeSection = (id: string) => {
@@ -2314,121 +2286,105 @@ export function SectionEditor({ sections, onChange, currentPageId, allPages, onM
     ? allPages.filter(p => p.id !== currentPageId).map(p => ({ id: p.id, title: p.title }))
     : undefined;
 
-  const inputClass =
-    'w-full p-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-red-500';
+  const inputClass = sharedInputClass;
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
+  const pendingSection = sections.find((s) => s.id === pendingRemoveId);
 
-    const activeId = String(active.id);
-    const overId = String(over.id);
-    const oldIndex = sections.findIndex((s) => s.id === activeId);
-    const newIndex = sections.findIndex((s) => s.id === overId);
-    if (oldIndex === -1 || newIndex === -1) return;
-
-    const next = [...sections];
-    const [moved] = next.splice(oldIndex, 1);
-    next.splice(newIndex, 0, moved);
-    onChange(next);
-  };
+  const addMenuItems: MenuItem[] = SECTION_TYPE_OPTIONS.map(({ value, label }) => ({
+    key: value,
+    label,
+    onSelect: () => addSection(value),
+  }));
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between mb-3">
+      {pendingSection && (
+        <ConfirmDialog
+          title={`Remove the “${pendingSection.title || 'Untitled'}” section?`}
+          description={`Its content will be removed from this page. ${REVERT_HINT}`}
+          confirmLabel="Remove section"
+          onConfirm={() => { removeSection(pendingSection.id); setPendingRemoveId(null); }}
+          onCancel={() => setPendingRemoveId(null)}
+        />
+      )}
+      <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-1.5">
           <h3 className="text-xs font-bold text-slate-700 uppercase tracking-widest">
             Page sections
           </h3>
           <SectionHelpTooltip />
         </div>
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setShowAddMenu(!showAddMenu)}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 transition-colors"
-          >
-            <Plus size={14} /> Add
-          </button>
-          {showAddMenu && (
-            <>
-              <div className="fixed inset-0 z-10" aria-hidden onClick={() => setShowAddMenu(false)} />
-              <div className="absolute right-0 top-full mt-1 z-20 w-48 bg-white rounded-lg shadow-xl border border-slate-200 py-1">
-                {SECTION_TYPE_OPTIONS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => addSection(value)}
-                    className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </>
+        <Menu
+          heading="Add a section"
+          items={addMenuItems}
+          renderTrigger={(props) => (
+            <Button {...props} variant="primary" size="sm" icon={Plus}>
+              Add section
+            </Button>
           )}
-        </div>
+        />
       </div>
-      <p className="text-xs text-slate-600 mb-3">
-        Edit content below. Changes appear in the preview. Click a section header to expand or collapse its settings, and
-        use the drag handle to reorder sections.
+      <p className={cx(hintClass, 'mb-3')}>
+        Changes show in the preview right away. Click a section to open its settings; drag the grip to reorder.
       </p>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={handleDragEnd}
-        accessibility={{
-          announcements: {
-            onDragStart({ active }) {
-              return `Picked up section ${String(active.id)}. Use arrow keys to move, then release to drop.`;
-            },
-            onDragOver({ over }) {
-              if (!over) return 'Section is no longer over a valid drop area.';
-              return 'Section moved. Release to place.';
-            },
-            onDragEnd({ active, over }) {
-              if (!over) return 'Section was dropped but no position was found.';
-              if (active.id === over.id) return 'Section position unchanged.';
-              return 'Section moved to new position.';
-            },
-            onDragCancel() {
-              return 'Reordering cancelled. Section returned to its original position.';
-            },
-          },
-        }}
-      >
-        <SortableContext
-          items={sections.map((s) => s.id)}
-          strategy={verticalListSortingStrategy}
+      {sections.length === 0 ? (
+        <EmptyState
+          icon={LayoutList}
+          action={
+            <Menu
+              heading="Add a section"
+              align="left"
+              items={addMenuItems}
+              renderTrigger={(props) => (
+                <Button {...props} size="xs" icon={Plus}>Add your first section</Button>
+              )}
+            />
+          }
         >
-          <div className="space-y-2" role="list" aria-label="Page sections list">
-            {sections.map((section, index) => (
-              <SortableSectionItem
-                key={section.id}
-                section={section}
-                index={index}
-                isExpanded={expandedId === section.id}
-                onToggleExpand={() =>
-                  setExpandedId((current) => (current === section.id ? null : section.id))
-                }
-                onUpdate={(updates) => updateSection(section.id, updates)}
-                onRemove={() => removeSection(section.id)}
-                inputClass={inputClass}
-                otherPages={otherPages}
-                onMoveToPage={onMoveSection}
-                onMoveToNewPage={onMoveSectionToNewPage}
-                allSections={sections}
-                onMoveSectionItem={moveItemBetweenSections}
-              />
-            ))}
-          </div>
-        </SortableContext>
-      </DndContext>
-
-      {sections.length === 0 && (
-        <div className="text-center py-8 text-slate-400 text-sm">
-          No sections yet. Click <strong>Add</strong> to get started.
-        </div>
+          This page has no sections yet.
+        </EmptyState>
+      ) : (
+        <SortableList
+          items={sections}
+          getId={(s) => s.id}
+          onReorder={onChange}
+          noun="section"
+          ariaLabel="Page sections list"
+          getItemLabel={(s) => `${s.title || 'Untitled'} section`}
+          className="space-y-2"
+          onDragStart={(s) => { if (expandedId === s.id) setExpandedId(null); }}
+          renderOverlay={(s) => (
+            <div className="flex items-center gap-1.5 px-1.5 py-2 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500 px-1"><GripVertical size={16} /></span>
+              <span className="text-sm font-medium text-slate-800 truncate flex-1">{s.title || 'Untitled'}</span>
+              <TypePill>{SECTION_TYPE_LABELS[s.type] ?? s.type}</TypePill>
+            </div>
+          )}
+          renderItem={(section, { handleProps, isDragging }) => (
+            <SortableSectionItem
+              section={section}
+              handle={
+                <DragHandle
+                  {...handleProps}
+                  label={`Drag ${section.title || 'Untitled'} section to reorder`}
+                  isDragging={isDragging}
+                />
+              }
+              isExpanded={expandedId === section.id && !isDragging}
+              onToggleExpand={() =>
+                setExpandedId((current) => (current === section.id ? null : section.id))
+              }
+              onUpdate={(updates) => updateSection(section.id, updates)}
+              onRemove={() => setPendingRemoveId(section.id)}
+              inputClass={inputClass}
+              otherPages={otherPages}
+              onMoveToPage={onMoveSection}
+              onMoveToNewPage={onMoveSectionToNewPage}
+              allSections={sections}
+              onMoveSectionItem={moveItemBetweenSections}
+            />
+          )}
+        />
       )}
     </div>
   );

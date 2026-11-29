@@ -8,6 +8,7 @@ import { updateProfileRole, listProfiles, createProfile, deleteProfile, updatePr
 import { listRolePermissions, setRolePermission, fetchCurrentUserPermissions } from '@/app/actions/rbac';
 import { X, UserPlus, Shield, Trash2, HelpCircle } from 'lucide-react';
 import { sanitizeString, sanitizeEmail, validateEmail, validatePassword, validateRequired } from '@/lib/validation';
+import { buttonClass, inputClass } from '@/components/cms/ui';
 
 const CONTACT_FORM_TOOLTIP_ID = 'contact-form-help-tooltip';
 
@@ -264,7 +265,7 @@ export default function UsersTab() {
             <button
               type="button"
               onClick={() => { setShowAddUser(true); setAddError(null); }}
-              className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition-colors focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
+              className={buttonClass('primary', 'md')}
             >
               <UserPlus size={16} /> Add User
             </button>
@@ -346,7 +347,7 @@ export default function UsersTab() {
                             </label>
                             <input
                               type="text"
-                              className="w-36 px-2 py-1 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                              className={inputClass.replace('w-full', 'w-36')}
                               placeholder={user.username}
                               value={user.contactLabel ?? ''}
                               aria-label={`Contact form label for ${user.username}`}
@@ -555,7 +556,7 @@ export default function UsersTab() {
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as UserRole)}
-                  className="w-full p-3 border border-slate-300 rounded-lg text-slate-900"
+                  className={inputClass}
                 >
                   <option value={UserRole.ADMIN}>ADMIN</option>
                   <option value={UserRole.EDITOR}>EDITOR</option>
@@ -565,8 +566,8 @@ export default function UsersTab() {
               </div>
               {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
               <div className="flex gap-2 justify-end">
-                <button type="button" onClick={() => setEditUser(null)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
-                <button type="button" onClick={handleSaveRole} disabled={saving} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-70">
+                <button type="button" onClick={() => setEditUser(null)} className={buttonClass('secondary', 'md')}>Cancel</button>
+                <button type="button" onClick={handleSaveRole} disabled={saving} className={buttonClass('primary', 'md')}>
                   {saving ? 'Saving…' : 'Save'}
                 </button>
               </div>
@@ -592,7 +593,7 @@ export default function UsersTab() {
                   type="text"
                   value={addForm.username}
                   onChange={(e) => setAddForm(f => ({ ...f, username: e.target.value }))}
-                  className="w-full p-3 border border-slate-300 rounded-lg text-slate-900"
+                  className={inputClass}
                   placeholder="Jane Doe"
                 />
               </div>
@@ -602,7 +603,7 @@ export default function UsersTab() {
                   type="email"
                   value={addForm.email}
                   onChange={(e) => setAddForm(f => ({ ...f, email: e.target.value }))}
-                  className="w-full p-3 border border-slate-300 rounded-lg text-slate-900"
+                  className={inputClass}
                   placeholder="jane@example.com"
                 />
               </div>
@@ -612,7 +613,7 @@ export default function UsersTab() {
                   type="password"
                   value={addForm.password}
                   onChange={(e) => setAddForm(f => ({ ...f, password: e.target.value }))}
-                  className="w-full p-3 border border-slate-300 rounded-lg text-slate-900"
+                  className={inputClass}
                   placeholder="Min. 8 characters"
                 />
               </div>
@@ -621,7 +622,7 @@ export default function UsersTab() {
                 <select
                   value={addForm.role}
                   onChange={(e) => setAddForm(f => ({ ...f, role: e.target.value as UserRole }))}
-                  className="w-full p-3 border border-slate-300 rounded-lg text-slate-900"
+                  className={inputClass}
                 >
                   <option value={UserRole.ADMIN}>ADMIN</option>
                   <option value={UserRole.EDITOR}>EDITOR</option>
@@ -631,8 +632,8 @@ export default function UsersTab() {
               </div>
               {addError && <p className="text-sm text-red-600" role="alert">{addError}</p>}
               <div className="flex gap-2 justify-end">
-                <button type="button" onClick={() => setShowAddUser(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
-                <button type="button" onClick={handleAddUser} disabled={addSaving} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-70">
+                <button type="button" onClick={() => setShowAddUser(false)} className={buttonClass('secondary', 'md')}>Cancel</button>
+                <button type="button" onClick={handleAddUser} disabled={addSaving} className={buttonClass('primary', 'md')}>
                   {addSaving ? 'Creating…' : 'Create User'}
                 </button>
               </div>
@@ -694,8 +695,8 @@ export default function UsersTab() {
               Are you sure you want to permanently delete <strong>{deleteTarget.username}</strong>? This cannot be undone.
             </p>
             <div className="flex gap-2 justify-end">
-              <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
-              <button type="button" onClick={handleDeleteUser} disabled={deleting} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-70">
+              <button type="button" onClick={() => setDeleteTarget(null)} className={buttonClass('secondary', 'md')}>Cancel</button>
+              <button type="button" onClick={handleDeleteUser} disabled={deleting} className={buttonClass('primary', 'md')}>
                 {deleting ? 'Deleting…' : 'Delete'}
               </button>
             </div>
