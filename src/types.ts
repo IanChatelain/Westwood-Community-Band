@@ -65,6 +65,8 @@ export interface User {
   email: string;
   isContactRecipient: boolean;
   contactLabel?: string;
+  /** Only loaded on the Team tab (listProfiles). */
+  contactEmail?: string;
   mustChangePassword?: boolean;
 }
 

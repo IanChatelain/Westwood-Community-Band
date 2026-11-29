@@ -1,7 +1,7 @@
 'use server';
 
 import { v4 as uuidv4 } from 'uuid';
-import { eq, and, isNotNull } from 'drizzle-orm';
+import { eq, and, or, isNotNull } from 'drizzle-orm';
 import { checkBotId } from 'botid/server';
 import { db } from '@/db';
 import { contactMessages, profiles } from '@/db/schema';
@@ -20,7 +20,7 @@ export async function listContactRecipients(): Promise<{ id: string; label: stri
       .where(
         and(
           eq(profiles.isContactRecipient, true),
-          isNotNull(profiles.email),
+          or(isNotNull(profiles.contactEmail), isNotNull(profiles.email)),
         ),
       )
       .orderBy(profiles.username);
@@ -76,6 +76,7 @@ export async function submitContactMessage(data: {
     const recipientRows = await db
       .select({
         email: profiles.email,
+        contactEmail: profiles.contactEmail,
         username: profiles.username,
         contactLabel: profiles.contactLabel,
         isContactRecipient: profiles.isContactRecipient,
@@ -84,7 +85,9 @@ export async function submitContactMessage(data: {
       .where(eq(profiles.id, recipientId));
 
     const recipient = recipientRows[0];
-    if (!recipient || !recipient.isContactRecipient || !recipient.email) {
+    // A recipient's contact email (set on the Team tab) wins over their sign-in email.
+    const toEmail = recipient?.contactEmail || recipient?.email;
+    if (!recipient || !recipient.isContactRecipient || !toEmail) {
       return { error: 'The selected recipient is not available. Please choose another.' };
     }
 
@@ -100,7 +103,7 @@ export async function submitContactMessage(data: {
     });
 
     const emailResult = await sendContactEmail({
-      toEmail: recipient.email,
+      toEmail,
       toName: recipient.contactLabel || recipient.username,
       senderName,
       senderEmail,

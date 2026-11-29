@@ -54,6 +54,9 @@ function ContactFormHelpTooltip() {
       <p className="text-xs text-slate-600 leading-relaxed">
         Add a <strong>label</strong> (e.g. President, Treasurer) so visitors know who they are contacting. If no label is set, their username is used.
       </p>
+      <p className="text-xs text-slate-600 leading-relaxed">
+        Messages are emailed to the <strong>send to</strong> address, e.g. a role or shared band inbox. If it is blank, they go to the person&apos;s sign-in email.
+      </p>
     </div>,
     document.body,
   ) : null;
@@ -111,6 +114,9 @@ export default function UsersTab() {
   const [generatingTempForId, setGeneratingTempForId] = useState<string | null>(null);
   const [tempPasswordInfo, setTempPasswordInfo] = useState<{ username: string; password: string } | null>(null);
 
+  // Inline errors for the contact form "send to" email, by user id
+  const [contactEmailErrors, setContactEmailErrors] = useState<Record<string, string>>({});
+
   const currentUser = state.currentUser;
   const canManageUsers = myPerms?.manage_users ?? currentUser?.role === UserRole.ADMIN;
 
@@ -123,6 +129,7 @@ export default function UsersTab() {
       email: p.email,
       isContactRecipient: p.isContactRecipient,
       contactLabel: p.contactLabel ?? undefined,
+      contactEmail: p.contactEmail ?? undefined,
     })));
     setLoading(false);
   }, []);
@@ -264,7 +271,7 @@ export default function UsersTab() {
           )}
         </div>
         <p className="text-sm text-slate-500 mb-4">
-          Manage who can receive messages from the website contact form. Enable the toggle and add a label (e.g. President, Treasurer) to show them as an option when visitors send a message.
+          Manage who can receive messages from the website contact form. Enable the toggle and add a label (e.g. President, Treasurer) to show them as an option when visitors send a message. Messages go to the &quot;Send to&quot; address, or to their sign-in email if it is blank.
         </p>
         <div className="bg-white rounded-xl shadow-sm ring-1 ring-slate-900/5 overflow-x-auto">
           <table className="w-full min-w-[56rem] text-left">
@@ -301,22 +308,25 @@ export default function UsersTab() {
                   <td className="px-6 py-4 text-sm text-slate-600">{user.email}</td>
                   <td className="px-6 py-4">
                     {canManageUsers && user.email ? (
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <button
                           type="button"
                           onClick={async () => {
                             const next = !user.isContactRecipient;
                             const label = next ? (user.contactLabel ?? null) : null;
+                            const contactEmail = next ? (user.contactEmail ?? null) : null;
                             setUsers(prev => prev.map(u => u.id === user.id
-                              ? { ...u, isContactRecipient: next, contactLabel: next ? u.contactLabel : undefined }
+                              ? { ...u, isContactRecipient: next, contactLabel: next ? u.contactLabel : undefined, contactEmail: next ? u.contactEmail : undefined }
                               : u
                             ));
+                            setContactEmailErrors(prev => { const rest = { ...prev }; delete rest[user.id]; return rest; });
                             const { error: err } = await updateProfileContactSettings(user.id, {
                               isContactRecipient: next,
                               contactLabel: label,
+                              contactEmail,
                             });
                             if (err) {
-                              setUsers(prev => prev.map(u => u.id === user.id ? { ...u, isContactRecipient: !next, contactLabel: user.contactLabel } : u));
+                              setUsers(prev => prev.map(u => u.id === user.id ? { ...u, isContactRecipient: !next, contactLabel: user.contactLabel, contactEmail: user.contactEmail } : u));
                               setError(err);
                             }
                           }}
@@ -351,10 +361,58 @@ export default function UsersTab() {
                                 const { error: err } = await updateProfileContactSettings(user.id, {
                                   isContactRecipient: user.isContactRecipient,
                                   contactLabel: sanitized,
+                                  contactEmail: user.contactEmail ?? null,
                                 });
                                 if (err) setError(err);
                               }}
                             />
+                          </div>
+                        )}
+                        {user.isContactRecipient && (
+                          <div className="flex flex-col gap-0.5">
+                            <label
+                              htmlFor={`contact-email-${user.id}`}
+                              className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide"
+                            >
+                              Send to
+                            </label>
+                            <input
+                              id={`contact-email-${user.id}`}
+                              type="email"
+                              className={`w-52 px-2 py-1 border rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400 ${
+                                contactEmailErrors[user.id] ? 'border-red-500' : 'border-slate-200'
+                              }`}
+                              placeholder={user.email}
+                              value={user.contactEmail ?? ''}
+                              aria-invalid={Boolean(contactEmailErrors[user.id])}
+                              aria-describedby={contactEmailErrors[user.id] ? `contact-email-error-${user.id}` : undefined}
+                              title="Where contact form messages for this person are emailed. Leave blank to use their sign-in email."
+                              onChange={(e) => {
+                                const val = e.target.value.slice(0, 254);
+                                setUsers(prev => prev.map(u => u.id === user.id ? { ...u, contactEmail: val || undefined } : u));
+                              }}
+                              onBlur={async () => {
+                                const cleaned = sanitizeEmail(user.contactEmail ?? '') || null;
+                                const emailErr = cleaned ? validateEmail(cleaned) : null;
+                                if (emailErr) {
+                                  setContactEmailErrors(prev => ({ ...prev, [user.id]: emailErr }));
+                                  return;
+                                }
+                                setContactEmailErrors(prev => { const rest = { ...prev }; delete rest[user.id]; return rest; });
+                                setUsers(prev => prev.map(u => u.id === user.id ? { ...u, contactEmail: cleaned ?? undefined } : u));
+                                const { error: err } = await updateProfileContactSettings(user.id, {
+                                  isContactRecipient: user.isContactRecipient,
+                                  contactLabel: user.contactLabel ?? null,
+                                  contactEmail: cleaned,
+                                });
+                                if (err) setContactEmailErrors(prev => ({ ...prev, [user.id]: err }));
+                              }}
+                            />
+                            {contactEmailErrors[user.id] && (
+                              <p id={`contact-email-error-${user.id}`} className="text-[11px] text-red-600">
+                                {contactEmailErrors[user.id]}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

@@ -383,7 +383,7 @@ export default function AdminDashboard() {
                   <h4 className="font-bold text-slate-900 mb-1">Team &amp; RBAC</h4>
                   <p>
                     <strong>Team Members</strong> lets you manage users and assign roles.
-                    Use the <strong>Contact Form</strong> toggle to control who appears as a recipient on the website contact form, and add a label (e.g. President, Treasurer) so visitors know who they are contacting.
+                    Use the <strong>Contact Form</strong> toggle to control who appears as a recipient on the website contact form, add a label (e.g. President, Treasurer) so visitors know who they are contacting, and optionally a <strong>Send to</strong> address for their messages (otherwise their sign-in email is used).
                   </p>
                   <p className="mt-1">
                     <strong>Role Capabilities</strong> controls what each role can do&mdash;such as accessing the admin panel, managing users, or editing pages.
