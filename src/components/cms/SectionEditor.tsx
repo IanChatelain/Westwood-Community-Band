@@ -2,12 +2,14 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import dynamic from 'next/dynamic';
 import type { PageSection, PageSectionType, PageConfig, GalleryEvent, GalleryMediaItem, DownloadItem, DownloadGroup, DownloadLink, PerformanceItem } from '@/types';
 import { ChevronDown, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon, Video, Music, ArrowRightLeft, HelpCircle, Images, CalendarDays, FileText, Link as LinkIcon, LayoutList } from 'lucide-react';
 import { RichTextEditor } from '@/components/cms/RichTextEditor';
 import { uploadToR2 } from '@/lib/upload';
 import { deleteR2ObjectByUrl } from '@/app/actions/r2-delete';
 import { getVideoThumbnail } from '@/lib/video';
+import type { PreparedVideo } from '@/components/cms/VideoPrepDialog';
 import {
   Button,
   IconButton,
@@ -88,6 +90,9 @@ function ConfirmDeleteMediaModal({
 }
 
 const MAX_VIDEO_FILES_PER_BATCH = 20;
+
+// Loaded only when someone picks a video: it bundles the in-browser video encoder.
+const VideoPrepDialog = dynamic(() => import('@/components/cms/VideoPrepDialog'), { ssr: false });
 
 /** The standard "move this somewhere else" control: an ArrowRightLeft icon that opens a menu. */
 function MoveToMenu({
@@ -844,13 +849,6 @@ function generateVideoThumbnailFile(file: File, captureTimeSeconds = 1): Promise
 }
 
 /** One message for a batch of failed video uploads that keeps the reason visible. */
-function summarizeVideoUploadErrors(errors: { name: string; reason: string }[], total: number): string {
-  const reasons = [...new Set(errors.map((e) => e.reason))];
-  const head = total === 1 ? 'Video failed to upload' : errors.length === total ? `All ${total} videos failed to upload` : `${errors.length} of ${total} videos failed to upload`;
-  if (reasons.length === 1) return `${head}: ${reasons[0]}`;
-  return `${head}: ${errors.map((e) => `${e.name}: ${e.reason}`).join('; ')}`;
-}
-
 /**
  * Upload / Replace button for a single media item's file (video, recording or
  * video thumbnail). Deletes the old file from storage after a successful upload.
@@ -869,6 +867,7 @@ function MediaSlotUploadButton({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoToPrepare, setVideoToPrepare] = useState<File | null>(null);
 
   const accept =
     kind === 'video' ? 'video/mp4,video/webm,video/quicktime,.mov,.m4v'
@@ -876,20 +875,44 @@ function MediaSlotUploadButton({
         : 'image/jpeg,image/png,image/gif,image/webp';
   const noun = kind === 'video' ? 'Video' : kind === 'audio' ? 'Recording' : 'Thumbnail';
 
+  /** Removes the files an upload replaced (best-effort; external links are ignored). */
+  const deleteReplaced = async (updates: Partial<GalleryMediaItem>) => {
+    try {
+      if (kind === 'thumbnail') {
+        if (currentThumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
+      } else {
+        if (currentUrl) await deleteR2ObjectByUrl(currentUrl);
+        if (kind === 'video' && currentThumbnailUrl && updates.thumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  /** Called by the video window once the shrunk video is ready. */
+  const uploadPreparedVideo = async (part: PreparedVideo, onProgress: (fraction: number) => void): Promise<string | null> => {
+    const result = await uploadVideoWithThumbnail(part.file, onProgress);
+    if (result.error || !result.url) return result.error ?? 'Upload failed';
+    const updates: Partial<GalleryMediaItem> = {
+      url: result.url,
+      ...(result.fileSize ? { fileSize: result.fileSize } : {}),
+      ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+    };
+    await deleteReplaced(updates);
+    onUploaded(updates);
+    return null;
+  };
+
   const handleFile = async (file: File) => {
     setError(null);
+    if (kind === 'video') {
+      setVideoToPrepare(file);
+      return;
+    }
     setUploading(true);
     try {
       let updates: Partial<GalleryMediaItem> | null = null;
-      if (kind === 'video') {
-        const result = await uploadVideoWithThumbnail(file);
-        if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
-        updates = {
-          url: result.url,
-          ...(result.fileSize ? { fileSize: result.fileSize } : {}),
-          ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
-        };
-      } else if (kind === 'audio') {
+      if (kind === 'audio') {
         const duration = await getMediaAudioDuration(file);
         const result = await uploadToR2(file, 'recordings');
         if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
@@ -903,17 +926,7 @@ function MediaSlotUploadButton({
         if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
         updates = { thumbnailUrl: result.url };
       }
-      // Remove the files this upload replaced (best-effort; external links are ignored).
-      try {
-        if (kind === 'thumbnail') {
-          if (currentThumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
-        } else {
-          if (currentUrl) await deleteR2ObjectByUrl(currentUrl);
-          if (kind === 'video' && currentThumbnailUrl && updates.thumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
-        }
-      } catch {
-        // ignore
-      }
+      await deleteReplaced(updates);
       onUploaded(updates);
     } catch {
       setError('Upload failed');
@@ -926,6 +939,14 @@ function MediaSlotUploadButton({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
+      {videoToPrepare && (
+        <VideoPrepDialog
+          file={videoToPrepare}
+          mode="single"
+          uploadPart={uploadPreparedVideo}
+          onClose={() => setVideoToPrepare(null)}
+        />
+      )}
       <input
         ref={inputRef}
         type="file"
@@ -947,8 +968,9 @@ function MediaSlotUploadButton({
 
 async function uploadVideoWithThumbnail(
   file: File,
+  onProgress?: (fraction: number) => void,
 ): Promise<{ url: string | null; thumbnailUrl?: string; fileSize?: string; error: string | null }> {
-  const videoResult = await uploadToR2(file, 'videos');
+  const videoResult = await uploadToR2(file, 'videos', onProgress);
   if (videoResult.error || !videoResult.url) {
     return { url: null, error: videoResult.error ?? 'Upload failed' };
   }
@@ -972,6 +994,57 @@ async function uploadVideoWithThumbnail(
     ...(thumbnailUrl ? { thumbnailUrl } : {}),
     error: null,
   };
+}
+
+/**
+ * Opens the "Get your video ready" window for each picked video in turn. Each finished
+ * part is uploaded (with a thumbnail) and appended to `items` as its own video.
+ */
+function useVideoPrepQueue(
+  items: GalleryMediaItem[],
+  onChange: (items: GalleryMediaItem[]) => void,
+  captionFor: (part: PreparedVideo, source: File) => string,
+) {
+  const [queue, setQueue] = useState<{ files: File[]; index: number } | null>(null);
+  // Parts finish one after another, faster than the parent re-renders; keep the latest list here.
+  const itemsRef = useRef(items);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+
+  const file = queue ? queue.files[queue.index] : null;
+
+  const uploadPart = async (part: PreparedVideo, onProgress: (fraction: number) => void): Promise<string | null> => {
+    if (!file) return 'Upload failed';
+    const result = await uploadVideoWithThumbnail(part.file, onProgress);
+    if (result.error || !result.url) return result.error ?? 'Upload failed';
+    const next: GalleryMediaItem[] = [
+      ...itemsRef.current,
+      {
+        id: Math.random().toString(36).substring(2, 11),
+        type: 'video',
+        url: result.url,
+        caption: captionFor(part, file),
+        ...(result.fileSize ? { fileSize: result.fileSize } : {}),
+        ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+      },
+    ];
+    itemsRef.current = next;
+    onChange(next);
+    return null;
+  };
+
+  const dialog =
+    queue && file ? (
+      <VideoPrepDialog
+        key={`${queue.index}-${file.name}`}
+        file={file}
+        mode="split"
+        titleSuffix={queue.files.length > 1 ? `video ${queue.index + 1} of ${queue.files.length}` : undefined}
+        uploadPart={uploadPart}
+        onClose={() => setQueue((q) => (q && q.index + 1 < q.files.length ? { ...q, index: q.index + 1 } : null))}
+      />
+    ) : null;
+
+  return { start: (files: File[]) => setQueue({ files, index: 0 }), dialog, active: queue !== null };
 }
 
 function MoveMediaToEventDropdown({
@@ -1020,10 +1093,8 @@ function GalleryMediaEditor({
   const videoInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const [addingImage, setAddingImage] = useState(false);
-  const [addingVideo, setAddingVideo] = useState(false);
   const [addingAudio, setAddingAudio] = useState(false);
   const [addImageError, setAddImageError] = useState<string | null>(null);
-  const [videoUploadProgress, setVideoUploadProgress] = useState<string | null>(null);
 
   const handleAddImage = async (file: File) => {
     setAddImageError(null);
@@ -1043,41 +1114,15 @@ function GalleryMediaEditor({
     }
   };
 
-  const handleAddVideoFiles = async (files: File[]) => {
+  const videoPrep = useVideoPrepQueue(items, onChange, (part) => part.caption ?? '');
+
+  const handleAddVideoFiles = (files: File[]) => {
     if (files.length > MAX_VIDEO_FILES_PER_BATCH) {
       setAddImageError(`You can upload up to ${MAX_VIDEO_FILES_PER_BATCH} videos at a time. You selected ${files.length}.`);
       return;
     }
     setAddImageError(null);
-    setAddingVideo(true);
-    const errors: { name: string; reason: string }[] = [];
-    let currentItems = [...items];
-    for (let i = 0; i < files.length; i++) {
-      setVideoUploadProgress(files.length > 1 ? `Uploading ${i + 1} of ${files.length}...` : 'Uploading...');
-      try {
-        const result = await uploadVideoWithThumbnail(files[i]);
-        if (result.error) {
-          errors.push({ name: files[i].name, reason: result.error });
-        } else if (result.url) {
-          const id = Math.random().toString(36).substring(2, 11);
-          currentItems = [...currentItems, {
-            id,
-            type: 'video' as const,
-            url: result.url,
-            caption: '',
-            ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
-          }];
-          onChange(currentItems);
-        }
-      } catch {
-        errors.push({ name: files[i].name, reason: 'Upload failed' });
-      }
-    }
-    if (errors.length > 0) {
-      setAddImageError(summarizeVideoUploadErrors(errors, files.length));
-    }
-    setVideoUploadProgress(null);
-    setAddingVideo(false);
+    videoPrep.start(files);
   };
 
   const handleAddAudioFile = async (file: File) => {
@@ -1165,6 +1210,7 @@ function GalleryMediaEditor({
 
   return (
     <div className="space-y-2">
+      {videoPrep.dialog}
       {pendingRemoveId && (
         <ConfirmDeleteMediaModal
           mediaLabel={getMediaLabel(items.find((m) => m.id === pendingRemoveId) ?? { type: 'image', id: '', url: '', caption: '' })}
@@ -1216,8 +1262,8 @@ function GalleryMediaEditor({
           <Button size="xs" icon={Music} loading={addingAudio} onClick={() => audioInputRef.current?.click()}>
             {addingAudio ? 'Uploading…' : 'Recording'}
           </Button>
-          <Button size="xs" icon={Upload} loading={addingVideo} onClick={() => videoInputRef.current?.click()}>
-            {addingVideo ? (videoUploadProgress ?? 'Uploading…') : 'Videos'}
+          <Button size="xs" icon={Upload} onClick={() => videoInputRef.current?.click()}>
+            Videos
           </Button>
           <Button size="xs" icon={LinkIcon} onClick={addVideo}>
             Video link
@@ -1566,50 +1612,35 @@ function MediaHubItemsEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
 
   const handleFileUpload = async (file: File) => {
     setError(null);
+    if (mediaType === 'video') {
+      videoPrep.start([file]);
+      return;
+    }
     setUploading(true);
     try {
-      if (mediaType === 'video') {
-        const result = await uploadVideoWithThumbnail(file);
-        if (result.error) {
-          setError(result.error);
-        } else if (result.url) {
-          const id = Math.random().toString(36).substring(2, 11);
-          const caption = file.name.replace(/\.[^.]+$/, '');
-          onChange([...items, {
-            id,
-            type: 'video',
-            url: result.url,
-            caption,
-            ...(result.fileSize ? { fileSize: result.fileSize } : {}),
-            ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
-          }]);
-        }
-      } else {
-        let duration: string | null = null;
-        duration = await new Promise<string | null>((resolve) => {
-          const url = URL.createObjectURL(file);
-          const audio = new Audio(url);
-          audio.addEventListener('loadedmetadata', () => {
-            const secs = Math.round(audio.duration);
-            const m = Math.floor(secs / 60);
-            const s = secs % 60;
-            URL.revokeObjectURL(url);
-            resolve(`${m}:${s.toString().padStart(2, '0')}`);
-          });
-          audio.addEventListener('error', () => { URL.revokeObjectURL(url); resolve(null); });
+      let duration: string | null = null;
+      duration = await new Promise<string | null>((resolve) => {
+        const url = URL.createObjectURL(file);
+        const audio = new Audio(url);
+        audio.addEventListener('loadedmetadata', () => {
+          const secs = Math.round(audio.duration);
+          const m = Math.floor(secs / 60);
+          const s = secs % 60;
+          URL.revokeObjectURL(url);
+          resolve(`${m}:${s.toString().padStart(2, '0')}`);
         });
-        const result = await uploadToR2(file, 'recordings');
-        if (result.error) {
-          setError(result.error);
-        } else if (result.url) {
-          const id = Math.random().toString(36).substring(2, 11);
-          const caption = file.name.replace(/\.[^.]+$/, '');
-          onChange([...items, { id, type: mediaType, url: result.url, caption, ...(duration ? { duration } : {}), ...(result.fileSize ? { fileSize: result.fileSize } : {}) }]);
-        }
+        audio.addEventListener('error', () => { URL.revokeObjectURL(url); resolve(null); });
+      });
+      const result = await uploadToR2(file, 'recordings');
+      if (result.error) {
+        setError(result.error);
+      } else if (result.url) {
+        const id = Math.random().toString(36).substring(2, 11);
+        const caption = file.name.replace(/\.[^.]+$/, '');
+        onChange([...items, { id, type: mediaType, url: result.url, caption, ...(duration ? { duration } : {}), ...(result.fileSize ? { fileSize: result.fileSize } : {}) }]);
       }
     } catch {
       setError('Upload failed');
@@ -1618,43 +1649,15 @@ function MediaHubItemsEditor({
     }
   };
 
-  const handleVideoFilesUpload = async (files: File[]) => {
+  const videoPrep = useVideoPrepQueue(items, onChange, (part, source) => part.caption ?? source.name.replace(/\.[^.]+$/, ''));
+
+  const handleVideoFilesUpload = (files: File[]) => {
     if (files.length > MAX_VIDEO_FILES_PER_BATCH) {
       setError(`You can upload up to ${MAX_VIDEO_FILES_PER_BATCH} videos at a time. You selected ${files.length}.`);
       return;
     }
     setError(null);
-    setUploading(true);
-    const errors: { name: string; reason: string }[] = [];
-    let currentItems = [...items];
-    for (let i = 0; i < files.length; i++) {
-      setUploadProgress(files.length > 1 ? `Uploading ${i + 1} of ${files.length}...` : 'Uploading...');
-      try {
-        const result = await uploadVideoWithThumbnail(files[i]);
-        if (result.error) {
-          errors.push({ name: files[i].name, reason: result.error });
-        } else if (result.url) {
-          const id = Math.random().toString(36).substring(2, 11);
-          const caption = files[i].name.replace(/\.[^.]+$/, '');
-          currentItems = [...currentItems, {
-            id,
-            type: 'video' as const,
-            url: result.url,
-            caption,
-            ...(result.fileSize ? { fileSize: result.fileSize } : {}),
-            ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
-          }];
-          onChange(currentItems);
-        }
-      } catch {
-        errors.push({ name: files[i].name, reason: 'Upload failed' });
-      }
-    }
-    if (errors.length > 0) {
-      setError(summarizeVideoUploadErrors(errors, files.length));
-    }
-    setUploadProgress(null);
-    setUploading(false);
+    videoPrep.start(files);
   };
 
   const addUrlItem = () => {
@@ -1709,6 +1712,7 @@ function MediaHubItemsEditor({
 
   return (
     <div className="space-y-2">
+      {videoPrep.dialog}
       {pendingRemoveId && (
         <ConfirmDeleteMediaModal
           mediaLabel={typeLabel.toLowerCase()}
@@ -1731,7 +1735,7 @@ function MediaHubItemsEditor({
             e.target.value = '';
           }} />
           <Button size="xs" variant="primary" icon={mediaType === 'audio' ? Music : Upload} loading={uploading} onClick={() => fileInputRef.current?.click()}>
-            {uploading ? (uploadProgress ?? 'Uploading…') : (mediaType === 'video' ? 'Upload videos' : `Upload ${typeLabel.toLowerCase()}`)}
+            {uploading ? 'Uploading…' : (mediaType === 'video' ? 'Upload videos' : `Upload ${typeLabel.toLowerCase()}`)}
           </Button>
           {mediaType === 'video' && (
             <Button size="xs" icon={LinkIcon} onClick={addUrlItem}>Video link</Button>

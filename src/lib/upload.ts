@@ -30,6 +30,7 @@ function resolveContentType(file: File): string {
 export async function uploadToR2(
   file: File,
   folder: UploadFolder,
+  onProgress?: (fraction: number) => void,
 ): Promise<{ url: string; fileSize: string; error: null } | { url: null; fileSize: null; error: string }> {
   const ticket = await requestUploadUrl(file.name, resolveContentType(file), file.size, folder);
 
@@ -38,13 +39,15 @@ export async function uploadToR2(
   }
 
   const put = () =>
-    fetch(ticket.uploadUrl, {
-      method: 'PUT',
-      body: file,
-      headers: { 'Content-Type': ticket.contentType },
-    });
+    onProgress
+      ? putWithProgress(ticket.uploadUrl, file, ticket.contentType, onProgress)
+      : fetch(ticket.uploadUrl, {
+          method: 'PUT',
+          body: file,
+          headers: { 'Content-Type': ticket.contentType },
+        });
 
-  let response: Response;
+  let response: { ok: boolean; status: number };
   try {
     response = await put();
   } catch {
@@ -71,6 +74,27 @@ export async function uploadToR2(
     fileSize: formatFileSize(file.size),
     error: null,
   };
+}
+
+/** PUT with upload progress (fetch can't report it). Rejects on network/CORS failure, like fetch. */
+function putWithProgress(
+  url: string,
+  file: File,
+  contentType: string,
+  onProgress: (fraction: number) => void,
+): Promise<{ ok: boolean; status: number }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status });
+    xhr.onerror = () => reject(new TypeError('Network request failed'));
+    xhr.onabort = () => reject(new TypeError('Upload aborted'));
+    xhr.send(file);
+  });
 }
 
 type BlockedUploadOutcome =
