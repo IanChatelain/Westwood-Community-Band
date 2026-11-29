@@ -24,7 +24,10 @@ function getR2RemotePatterns(): NextConfig["images"] extends { remotePatterns?: 
 
 const nextConfig: NextConfig = {
   images: {
-    remotePatterns: getR2RemotePatterns(),
+    remotePatterns: [
+      ...getR2RemotePatterns(),
+      { protocol: "https", hostname: "i.ytimg.com", pathname: "/vi/**" },
+    ],
   },
 };
 
