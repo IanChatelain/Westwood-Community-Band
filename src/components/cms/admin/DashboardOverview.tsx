@@ -28,7 +28,7 @@ export default function DashboardOverview({ pageCount, userCount }: DashboardOve
           <li>Site Settings: band name and footer text</li>
         </ul>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
         {stats.map((stat, i) => (
           <div key={i} className="bg-white p-6 rounded-xl shadow-sm ring-1 ring-slate-900/5 flex items-center justify-between">
             <div>

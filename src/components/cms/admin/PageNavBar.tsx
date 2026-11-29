@@ -63,12 +63,12 @@ export default function PageNavBar({
       >
         <Plus size={18} /> Add page
       </button>
-      <div className="flex flex-wrap gap-2 p-1 bg-slate-200 rounded-xl w-fit">
+      <div className="flex flex-nowrap sm:flex-wrap gap-2 p-1 bg-slate-200 rounded-xl max-w-full overflow-x-auto sm:w-fit">
         {activePages.map((p) => (
-          <div key={p.id} className="flex items-center gap-1 bg-white rounded-lg shadow-sm ring-1 ring-slate-900/5 overflow-hidden">
+          <div key={p.id} className="flex flex-shrink-0 items-center gap-1 bg-white rounded-lg shadow-sm ring-1 ring-slate-900/5 overflow-hidden">
             <button
               onClick={() => onSetAdminTab(`edit-page-${p.id}`)}
-              className={`px-4 py-2 text-sm font-bold transition-all flex items-center gap-2 ${
+              className={`px-3 sm:px-4 py-2 text-sm font-bold whitespace-nowrap transition-all flex items-center gap-2 ${
                 currentPageId === p.id
                   ? 'text-white bg-red-600'
                   : 'text-slate-700 hover:ring-2 hover:ring-red-400'

@@ -13,7 +13,7 @@ import SettingsTab from '@/components/cms/admin/SettingsTab';
 import UsersTab from '@/components/cms/admin/UsersTab';
 import MyAccountTab from '@/components/cms/admin/MyAccountTab';
 import { changeOwnPassword } from '@/app/actions/auth';
-import { ShieldCheck, HelpCircle, X, LogIn, AlertTriangle, Save, Trash2, Lock } from 'lucide-react';
+import { ShieldCheck, HelpCircle, X, LogIn, AlertTriangle, Save, Trash2, Lock, Menu } from 'lucide-react';
 import { validatePassword } from '@/lib/validation';
 
 function UnsavedChangesModal({
@@ -80,6 +80,7 @@ export default function AdminDashboard() {
   const router = useRouter();
   const { state, setState, logout, updatePage, addPage, removePage, persist, adminTab, setAdminTab, setIsLoginModalOpen, refreshCmsState, cmsLoadError, can } = useAppContext();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   // Forced password change state
@@ -305,28 +306,50 @@ export default function AdminDashboard() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-100">
+    <div className="flex flex-col md:flex-row min-h-screen bg-slate-100">
+      <div className="md:hidden h-12 flex-shrink-0 px-4 flex items-center gap-3 bg-slate-900 text-white">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          className="p-1.5 rounded-lg hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
+          aria-label="Open menu"
+          aria-controls="admin-sidebar"
+          aria-expanded={mobileNavOpen}
+        >
+          <Menu size={20} />
+        </button>
+        <span className="font-bold text-sm">WBC Admin</span>
+      </div>
       <AdminSidebar
         currentTab={adminTab}
-        setTab={guardedSetTab}
+        setTab={(tab) => { setMobileNavOpen(false); guardedSetTab(tab); }}
         user={state.currentUser}
         onLogout={handleLogout}
         collapsed={sidebarCollapsed}
         onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
         can={can}
+        mobileOpen={mobileNavOpen}
+        onMobileClose={() => setMobileNavOpen(false)}
       />
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/50 md:hidden"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
 
-      <main className={`flex-grow max-h-screen overflow-y-auto ${adminTab.startsWith('edit-page-') ? 'p-4' : 'p-8'}`}>
-        <header className={`flex justify-between items-end ${adminTab.startsWith('edit-page-') ? 'mb-4' : 'mb-8'}`}>
-          <div>
-            <h2 className={`font-extrabold text-slate-900 capitalize ${adminTab.startsWith('edit-page-') ? 'text-xl' : 'text-3xl'}`}>
+      <main className={`flex-grow min-w-0 max-h-[calc(100dvh-3rem)] md:max-h-screen overflow-y-auto ${adminTab.startsWith('edit-page-') ? 'p-3 md:p-4' : 'p-4 md:p-8'}`}>
+        <header className={`flex flex-col-reverse gap-3 sm:flex-row sm:justify-between sm:items-end ${adminTab.startsWith('edit-page-') ? 'mb-4' : 'mb-6 md:mb-8'}`}>
+          <div className="min-w-0">
+            <h2 className={`font-extrabold text-slate-900 capitalize ${adminTab.startsWith('edit-page-') ? 'text-xl' : 'text-2xl md:text-3xl'}`}>
               {adminTab.startsWith('edit-page-') ? 'Edit page' : adminTab.replace(/-/g, ' ')}
             </h2>
             <p className="text-slate-600 mt-1 text-sm">
               {adminTab.startsWith('edit-page-') ? 'Drag blocks in the preview. Click a block to edit.' : 'Manage your website content and structure with ease.'}
             </p>
           </div>
-          <div className="flex gap-2 items-center">
+          <div className="flex gap-2 items-center self-end sm:self-auto">
             <button
               type="button"
               onClick={() => setHelpOpen(true)}
