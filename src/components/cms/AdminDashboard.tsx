@@ -15,6 +15,7 @@ import MyAccountTab from '@/components/cms/admin/MyAccountTab';
 import { changeOwnPassword } from '@/app/actions/auth';
 import { ShieldCheck, HelpCircle, X, LogIn, AlertTriangle, Save, Trash2, Lock, Menu } from 'lucide-react';
 import { validatePassword } from '@/lib/validation';
+import { discardPageDraft } from '@/lib/pageDrafts';
 
 function UnsavedChangesModal({
   onSave,
@@ -124,7 +125,12 @@ export default function AdminDashboard() {
     }
   };
 
+  const discardCurrentDraft = () => {
+    if (adminTab.startsWith('edit-page-')) discardPageDraft(adminTab.slice('edit-page-'.length));
+  };
+
   const handleModalDiscard = () => {
+    discardCurrentDraft();
     editorDirtyRef.current = false;
     if (pendingTab) {
       setAdminTab(pendingTab);
@@ -158,6 +164,7 @@ export default function AdminDashboard() {
   };
 
   const handleModalDiscardForLogout = async () => {
+    discardCurrentDraft();
     editorDirtyRef.current = false;
     setPendingTab(null);
     await logout();
@@ -393,7 +400,7 @@ export default function AdminDashboard() {
                 <section>
                   <h4 className="font-bold text-slate-900 mb-1">Editing a page</h4>
                   <p>
-                    Choose full-width or sidebar layout. Use the visual page builder to add and arrange blocks. Changes are not auto-saved—click <strong>Save</strong> to publish. Use <strong>Revert</strong> to discard unsaved edits.
+                    Choose full-width or sidebar layout. Use the visual page builder to add and arrange blocks. Edits are auto-saved as a draft on this device, so nothing is lost if you leave—click <strong>Save</strong> to publish. Use <strong>Revert</strong> to discard the draft.
                   </p>
                 </section>
                 <section>
