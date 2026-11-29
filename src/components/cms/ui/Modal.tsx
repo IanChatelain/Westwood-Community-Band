@@ -13,7 +13,7 @@ export interface ModalProps {
   description?: React.ReactNode;
   children?: React.ReactNode;
   footer?: React.ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   /** Blocks Escape / backdrop dismissal (e.g. while saving). */
   busy?: boolean;
   /** Element to focus when the modal opens; defaults to an element marked `data-autofocus`, else the dialog itself. */
@@ -23,7 +23,7 @@ export interface ModalProps {
   scrollBody?: boolean;
 }
 
-const SIZES = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg', xl: 'max-w-2xl' };
+const SIZES = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg', xl: 'max-w-2xl', '2xl': 'max-w-4xl' };
 
 /** Open modals, innermost last — only the top one reacts to Escape / Tab. */
 const modalStack: symbol[] = [];
