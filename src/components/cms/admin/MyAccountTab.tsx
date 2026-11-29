@@ -5,6 +5,7 @@ import { Mail, Shield, UserCircle2, CheckCircle2, AlertCircle, Lock } from 'luci
 import type { User } from '@/types';
 import { changeOwnPassword } from '@/app/actions/auth';
 import { validatePassword } from '@/lib/validation';
+import { buttonClass, inputClass } from '@/components/cms/ui';
 
 interface MyAccountTabProps {
   user: User;
@@ -127,7 +128,7 @@ export default function MyAccountTab({ user }: MyAccountTabProps) {
               onChange={(e) => setCurrentPw(e.target.value)}
               autoComplete="current-password"
               required
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none"
+              className={inputClass}
             />
           </div>
           <div>
@@ -144,7 +145,7 @@ export default function MyAccountTab({ user }: MyAccountTabProps) {
               onChange={(e) => setNewPw(e.target.value)}
               autoComplete="new-password"
               required
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none"
+              className={inputClass}
               placeholder="Minimum 8 characters"
             />
           </div>
@@ -162,7 +163,7 @@ export default function MyAccountTab({ user }: MyAccountTabProps) {
               onChange={(e) => setConfirmPw(e.target.value)}
               autoComplete="new-password"
               required
-              className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-900 focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none"
+              className={inputClass}
             />
           </div>
 
@@ -189,7 +190,7 @@ export default function MyAccountTab({ user }: MyAccountTabProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-70 disabled:cursor-not-allowed shadow-sm focus:outline-none focus:ring-2 focus:ring-red-600 focus:ring-offset-2"
+            className={buttonClass('primary', 'md')}
           >
             {submitting ? 'Updating…' : 'Update password'}
           </button>

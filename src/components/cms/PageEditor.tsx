@@ -3,7 +3,8 @@
 import React from 'react';
 import { PageConfig, SidebarBlock, ContainerMaxWidth } from '@/types';
 import { useAppContext } from '@/context/AppContext';
-import { Save, Layout as LayoutIcon, Undo2, X, History, RotateCcw, PanelRight } from 'lucide-react';
+import { Save, Undo2, History, RotateCcw, PanelRight, Square, PanelLeft, PanelRightOpen, ArrowRightLeft } from 'lucide-react';
+import { Button, Modal, SegmentedControl, StatusBadge, inputClass, labelClass, hintClass, cx } from '@/components/cms/ui';
 import { SectionEditor } from '@/components/cms/SectionEditor';
 import PageContent from '@/components/ui/PageContent';
 import { getPageRevisions, saveSettings, type PageRevisionSummary } from '@/lib/cms';
@@ -176,117 +177,84 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3 px-3 sm:px-4 bg-white rounded-xl shadow-sm ring-1 ring-slate-900/5 mb-4">
         <div className="flex items-center gap-2">
-          <span className="text-[10px] font-bold text-slate-500 uppercase">Layout</span>
-          {(['full', 'sidebar-left', 'sidebar-right'] as const).map((layout) => (
-            <button
-              key={layout}
-              onClick={() => setEditedPage((prev) => ({ ...prev, layout }))}
-              className={`p-2 border rounded-lg flex items-center gap-1 transition-all text-xs font-medium ${
-                editedPage.layout === layout
-                  ? 'border-red-600 bg-red-600 text-white'
-                  : 'border-slate-300 hover:border-red-400 text-slate-700'
-              }`}
-            >
-              <LayoutIcon size={14} />
-              {layout.replace('-', ' ')}
-            </button>
-          ))}
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Layout</span>
+          <SegmentedControl
+            ariaLabel="Page layout"
+            value={editedPage.layout}
+            onChange={(layout) => setEditedPage((prev) => ({ ...prev, layout }))}
+            options={[
+              { value: 'full' as const, label: 'Full', icon: Square, title: 'Full width, no sidebar' },
+              { value: 'sidebar-left' as const, label: 'Left', icon: PanelLeft, title: 'Sidebar on the left' },
+              { value: 'sidebar-right' as const, label: 'Right', icon: PanelRightOpen, title: 'Sidebar on the right' },
+            ]}
+          />
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] font-bold text-slate-500 uppercase">Width</span>
-          {([
-            ['narrow', '5xl'],
-            ['medium', '6xl'],
-            ['default', '7xl'],
-            ['wide', 'Wide'],
-            ['full', 'Full'],
-          ] as [ContainerMaxWidth, string][]).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => setEditedPage((prev) => ({ ...prev, containerMaxWidth: value }))}
-              className={`px-2 py-1 border rounded-md text-[10px] font-medium transition-all ${
-                (editedPage.containerMaxWidth ?? 'default') === value
-                  ? 'border-red-600 bg-red-600 text-white'
-                  : 'border-slate-300 hover:border-red-400 text-slate-600'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Width</span>
+          <SegmentedControl
+            ariaLabel="Content width"
+            size="xs"
+            value={editedPage.containerMaxWidth ?? 'default'}
+            onChange={(containerMaxWidth) => setEditedPage((prev) => ({ ...prev, containerMaxWidth }))}
+            options={([
+              ['narrow', '5xl', 'Narrow'],
+              ['medium', '6xl', 'Medium'],
+              ['default', '7xl', 'Default'],
+              ['wide', 'Wide', 'Wide'],
+              ['full', 'Full', 'Full width'],
+            ] as [ContainerMaxWidth, string, string][]).map(([value, label, title]) => ({ value, label, title }))}
+          />
         </div>
 
         <div className="flex items-center gap-3">
           {editedPage.layout !== 'full' && (
             <>
-              <span className="text-[10px] font-bold text-slate-500 uppercase">Sidebar width</span>
+              <label htmlFor="sidebar-width" className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Sidebar width</label>
               <input
+                id="sidebar-width"
                 type="range"
                 min="15"
                 max="40"
                 value={editedPage.sidebarWidth}
                 onChange={(e) => setEditedPage((prev) => ({ ...prev, sidebarWidth: parseInt(e.target.value) }))}
-                className="w-20 h-1.5 bg-slate-200 rounded accent-red-600"
+                className="w-20 h-1.5 bg-slate-200 rounded accent-red-700"
               />
-              <span className="text-xs text-slate-600 w-6">{editedPage.sidebarWidth}%</span>
+              <span className="text-xs text-slate-600 w-8 tabular-nums">{editedPage.sidebarWidth}%</span>
             </>
           )}
           {can('manage_settings') ? (
-            <button
-              type="button"
-              onClick={openSidebarEditor}
-              className="px-3 py-1.5 rounded-lg font-semibold text-xs border-2 border-red-600 text-red-600 hover:bg-red-600 hover:text-white transition-colors flex items-center gap-1.5"
-            >
-              <PanelRight size={14} />
+            <Button size="sm" icon={PanelRight} onClick={openSidebarEditor}>
               Edit sidebar
-            </button>
+            </Button>
           ) : (
-            <span className="text-[10px] text-slate-400">Sidebar content is managed globally by an admin.</span>
+            <span className={hintClass}>Sidebar content is managed globally by an admin.</span>
           )}
-          {sidebarSavedFeedback && (
-            <span className="text-[10px] font-medium text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Sidebar saved</span>
-          )}
+          {sidebarSavedFeedback && <StatusBadge tone="success">Sidebar saved</StatusBadge>}
         </div>
 
-        <div className="flex-1" />
-        <div className="flex items-center gap-2">
-          {hasUnsavedChanges && (
-            <span className="text-[10px] font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded">Unsaved</span>
-          )}
-          {showSavedFeedback && (
-            <span className="text-[10px] font-medium text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Saved</span>
-          )}
-          {saveError && (
-            <span className="text-[10px] font-medium text-red-700 bg-red-100 px-2 py-0.5 rounded">Save failed</span>
-          )}
-          <button
-            type="button"
-            onClick={openHistory}
-            className="px-3 py-2 rounded-lg font-medium text-sm border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
-            title="View page history"
-          >
-            <History size={16} />
+        <div className="flex items-center gap-1.5 ml-auto">
+          {hasUnsavedChanges && !saving && <StatusBadge tone="warning">Unsaved</StatusBadge>}
+          {showSavedFeedback && <StatusBadge tone="success">Saved</StatusBadge>}
+          {saveError && <StatusBadge tone="error">Save failed</StatusBadge>}
+          <Button size="md" variant="ghost" icon={History} onClick={openHistory} title="View page history">
             History
-          </button>
+          </Button>
           {hasUnsavedChanges && (
-            <button
-              type="button"
-              onClick={handleRevert}
-              className="px-3 py-2 rounded-lg font-medium text-sm border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
-              title="Discard unsaved changes"
-            >
-              <Undo2 size={16} />
+            <Button size="md" variant="ghost" icon={Undo2} onClick={handleRevert} title="Discard unsaved changes">
               Revert
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            size="md"
+            variant="primary"
+            icon={Save}
+            loading={saving}
             onClick={handleSave}
-            disabled={!hasUnsavedChanges || saving}
-            className="px-4 py-2 rounded-lg font-bold text-sm bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white flex items-center gap-1.5"
+            disabled={!hasUnsavedChanges}
           >
-            <Save size={16} />
             {saving ? 'Saving…' : 'Save'}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -347,177 +315,141 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       </div>
 
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setHistoryOpen(false)}>
-          <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 p-6 w-full max-w-lg max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4">
-              <div className="flex justify-between items-center">
-                <h4 className="font-bold text-slate-900 flex items-center gap-2">
-                  <History size={18} />
-                  Page history
-                </h4>
-                <button onClick={() => setHistoryOpen(false)} className="p-1 text-slate-500 hover:text-slate-700" aria-label="Close">
-                  <X size={20} />
-                </button>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                Showing the last 15 saves for this page. Older versions are automatically cleaned up.
-              </p>
+        <Modal
+          title="Page history"
+          icon={History}
+          size="lg"
+          scrollBody
+          description="Showing the last 15 saves for this page. Older versions are automatically cleaned up."
+          onClose={() => setHistoryOpen(false)}
+        >
+          {loadingHistory ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="w-6 h-6 border-2 border-slate-300 border-t-red-700 rounded-full animate-spin" />
             </div>
-            {loadingHistory ? (
-              <div className="flex-1 flex items-center justify-center py-12">
-                <div className="w-6 h-6 border-2 border-slate-300 border-t-red-600 rounded-full animate-spin" />
-              </div>
-            ) : revisions.length === 0 ? (
-              <p className="text-sm text-slate-500 py-8 text-center">No previous versions saved yet. History is created each time you save.</p>
-            ) : (
-              <div className="flex-1 overflow-y-auto -mx-2 px-2 space-y-1">
-                {(() => {
-                  const now = new Date();
-                  return revisions.map((rev) => {
-                    const date = new Date(rev.createdAt.endsWith('Z') ? rev.createdAt : rev.createdAt + 'Z');
-                    const isRestoring = restoringId === rev.id;
-                    const isRestoredTarget = rev.id === lastRestoredRevisionId;
-                    const minutesAgo = Math.round((now.getTime() - date.getTime()) / 60000);
-                    let relative: string | null = null;
-                    if (!Number.isNaN(minutesAgo)) {
-                      if (minutesAgo < 1) relative = 'just now';
-                      else if (minutesAgo < 60) relative = `${minutesAgo} minute${minutesAgo === 1 ? '' : 's'} ago`;
+          ) : revisions.length === 0 ? (
+            <p className="text-sm text-slate-500 py-8 text-center">No previous versions saved yet. History is created each time you save.</p>
+          ) : (
+            <div className="-mx-2 px-2 space-y-1">
+              {(() => {
+                const now = new Date();
+                return revisions.map((rev) => {
+                  const date = new Date(rev.createdAt.endsWith('Z') ? rev.createdAt : rev.createdAt + 'Z');
+                  const isRestoring = restoringId === rev.id;
+                  const isRestoredTarget = rev.id === lastRestoredRevisionId;
+                  const minutesAgo = Math.round((now.getTime() - date.getTime()) / 60000);
+                  let relative: string | null = null;
+                  if (!Number.isNaN(minutesAgo)) {
+                    if (minutesAgo < 1) relative = 'just now';
+                    else if (minutesAgo < 60) relative = `${minutesAgo} minute${minutesAgo === 1 ? '' : 's'} ago`;
+                    else {
+                      const hours = Math.round(minutesAgo / 60);
+                      if (hours < 24) relative = `${hours} hour${hours === 1 ? '' : 's'} ago`;
                       else {
-                        const hours = Math.round(minutesAgo / 60);
-                        if (hours < 24) relative = `${hours} hour${hours === 1 ? '' : 's'} ago`;
-                        else {
-                          const days = Math.round(hours / 24);
-                          relative = `${days} day${days === 1 ? '' : 's'} ago`;
-                        }
+                        const days = Math.round(hours / 24);
+                        relative = `${days} day${days === 1 ? '' : 's'} ago`;
                       }
                     }
-                    return (
-                      <div
-                        key={rev.id}
-                        className={`flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors ${
-                          rev.isCurrent
-                            ? 'bg-emerald-50 border-emerald-200'
-                            : isRestoredTarget
-                              ? 'bg-blue-50 border-blue-200'
-                              : 'hover:bg-slate-50 border-transparent hover:border-slate-200'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 flex items-center gap-2">
-                            {date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
-                            <span className="text-slate-500 font-normal">
-                              {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                            {rev.isCurrent && (
-                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">Current</span>
-                            )}
-                            {isRestoredTarget && !rev.isCurrent && (
-                              <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Restored to this version</span>
-                            )}
-                          </p>
-                          <p className="text-xs text-slate-500 truncate">
-                            {rev.label ?? (relative ? `Saved ${relative}` : '')}
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => handleRestore(rev.id)}
-                          disabled={rev.isCurrent || isRestoring || restoringId !== null}
-                          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-colors"
-                        >
-                          <RotateCcw size={13} className={isRestoring ? 'animate-spin' : ''} />
-                          {isRestoring ? 'Restoring...' : rev.isCurrent ? 'Current' : 'Restore'}
-                        </button>
+                  }
+                  return (
+                    <div
+                      key={rev.id}
+                      className={cx(
+                        'flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors',
+                        rev.isCurrent
+                          ? 'bg-emerald-50 border-emerald-200'
+                          : isRestoredTarget
+                            ? 'bg-blue-50 border-blue-200'
+                            : 'hover:bg-slate-50 border-transparent hover:border-slate-200',
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 flex flex-wrap items-center gap-2">
+                          {date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                          <span className="text-slate-500 font-normal">
+                            {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                          {rev.isCurrent && <StatusBadge tone="success">Current</StatusBadge>}
+                          {isRestoredTarget && !rev.isCurrent && <StatusBadge tone="info">Restored to this version</StatusBadge>}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {rev.label ?? (relative ? `Saved ${relative}` : '')}
+                        </p>
                       </div>
-                    );
-                  });
-                })()}
-              </div>
-            )}
-          </div>
-        </div>
+                      <Button
+                        size="sm"
+                        icon={RotateCcw}
+                        loading={isRestoring}
+                        onClick={() => handleRestore(rev.id)}
+                        disabled={rev.isCurrent || restoringId !== null}
+                        className="shrink-0"
+                      >
+                        {isRestoring ? 'Restoring…' : rev.isCurrent ? 'Current' : 'Restore'}
+                      </Button>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+        </Modal>
       )}
 
       {moveToNewPageSectionId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setMoveToNewPageSectionId(null)}>
-          <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 p-6 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between items-center">
-              <h4 className="font-bold text-slate-900">Move section to new page</h4>
-              <button onClick={() => setMoveToNewPageSectionId(null)} className="p-1 text-slate-500 hover:text-slate-700" aria-label="Close">
-                <X size={20} />
-              </button>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Page title</label>
-              <input
-                className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none text-slate-900"
-                value={newPageTitle}
-                onChange={(e) => setNewPageTitle(e.target.value)}
-                placeholder="e.g. About Us"
-                autoFocus
-              />
-            </div>
-            <p className="text-xs text-slate-500">
+        <Modal
+          title="Move section to new page"
+          icon={ArrowRightLeft}
+          onClose={() => setMoveToNewPageSectionId(null)}
+          footer={
+            <>
+              <Button onClick={() => setMoveToNewPageSectionId(null)}>Cancel</Button>
+              <Button variant="primary" type="submit" form="move-to-new-page-form">Create page &amp; move section</Button>
+            </>
+          }
+        >
+          <form
+            id="move-to-new-page-form"
+            onSubmit={(e) => { e.preventDefault(); handleMoveToNewPage(); }}
+          >
+            <label htmlFor="move-new-page-title" className={labelClass}>Page title</label>
+            <input
+              id="move-new-page-title"
+              data-autofocus
+              className={inputClass}
+              value={newPageTitle}
+              onChange={(e) => setNewPageTitle(e.target.value)}
+              placeholder="e.g. About Us"
+            />
+            <p className={cx(hintClass, 'mt-1')}>
               URL will be /{newPageTitle.trim() ? (slugify(newPageTitle.trim()) || '\u2026') : '\u2026'}
             </p>
-            <div className="flex gap-2 pt-1">
-              <button
-                onClick={handleMoveToNewPage}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg"
-              >
-                Create page &amp; move section
-              </button>
-              <button onClick={() => setMoveToNewPageSectionId(null)} className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg font-bold">
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+          </form>
+        </Modal>
       )}
 
       {sidebarEditorOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setSidebarEditorOpen(false)}>
-          <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-            <div className="p-6 pb-4 border-b border-slate-200">
-              <div className="flex justify-between items-center">
-                <h4 className="font-bold text-slate-900 flex items-center gap-2">
-                  <PanelRight size={18} />
-                  Edit global sidebar
-                </h4>
-                <button onClick={() => setSidebarEditorOpen(false)} className="p-1 text-slate-500 hover:text-slate-700" aria-label="Close">
-                  <X size={20} />
-                </button>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                These blocks appear on every page that uses a sidebar layout. Changes are saved immediately to the site.
-              </p>
-            </div>
-            <div className="flex-1 overflow-y-auto p-6">
-              <GlobalSidebarEditor blocks={sidebarDraft} onChange={setSidebarDraft} />
-            </div>
-            <div className="p-6 pt-4 border-t border-slate-200 flex items-center gap-3">
+        <Modal
+          title="Edit global sidebar"
+          icon={PanelRight}
+          size="xl"
+          scrollBody
+          busy={savingSidebar}
+          description="These blocks appear on every page that uses a sidebar layout. Saving updates the live site immediately."
+          onClose={() => setSidebarEditorOpen(false)}
+          footer={
+            <>
               {sidebarSaveError && (
-                <span className="text-xs font-medium text-red-700 bg-red-100 px-2 py-1 rounded flex-1">{sidebarSaveError}</span>
+                <span role="alert" className="text-xs font-medium text-red-800 bg-red-100 px-2 py-1 rounded mr-auto">{sidebarSaveError}</span>
               )}
-              <div className="flex-1" />
-              <button
-                type="button"
-                onClick={() => setSidebarEditorOpen(false)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg font-bold text-sm hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveSidebar}
-                disabled={savingSidebar}
-                className="px-5 py-2 rounded-lg font-bold text-sm bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white flex items-center gap-1.5"
-              >
-                <Save size={16} />
-                {savingSidebar ? 'Saving...' : 'Save sidebar'}
-              </button>
-            </div>
-          </div>
-        </div>
+              <Button onClick={() => setSidebarEditorOpen(false)} disabled={savingSidebar}>Cancel</Button>
+              <Button variant="primary" icon={Save} loading={savingSidebar} onClick={handleSaveSidebar}>
+                {savingSidebar ? 'Saving…' : 'Save sidebar'}
+              </Button>
+            </>
+          }
+        >
+          <GlobalSidebarEditor blocks={sidebarDraft} onChange={setSidebarDraft} />
+        </Modal>
       )}
     </div>
   );

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { SiteSettings } from '@/types';
 import { validateUrl } from '@/lib/validation';
+import { buttonClass, inputClass, cx } from '@/components/cms/ui';
 
 interface SettingsTabProps {
   settings: SiteSettings;
@@ -37,7 +38,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Band Identity Name</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             value={settings.bandName}
             maxLength={200}
             onChange={(e) => { onUpdateSettings({ ...settings, bandName: e.target.value }); setValidationErrors(prev => ({ ...prev, bandName: '' })); }}
@@ -47,7 +48,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Footer Attribution</label>
           <textarea
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 resize-none text-slate-900 placeholder:text-slate-400"
+            className={cx(inputClass, 'resize-none')}
             rows={3}
             maxLength={500}
             value={settings.footerText}
@@ -64,7 +65,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Footer Tagline</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="Short tagline shown under the band name in the footer"
             maxLength={200}
             value={settings.footerTagline ?? ''}
@@ -74,7 +75,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Contact Address</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="e.g. Westwood Community Arts Center"
             maxLength={300}
             value={settings.contactAddress ?? ''}
@@ -84,7 +85,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Contact Phone</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="e.g. (555) 123-4567"
             maxLength={30}
             value={settings.contactPhone ?? ''}
@@ -94,7 +95,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Contact Page Slug</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="/contact"
             maxLength={200}
             value={settings.contactPageSlug ?? ''}
@@ -112,7 +113,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Facebook URL</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="https://facebook.com/..."
             value={settings.facebookUrl ?? ''}
             maxLength={2000}
@@ -123,7 +124,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">Instagram URL</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="https://instagram.com/..."
             value={settings.instagramUrl ?? ''}
             maxLength={2000}
@@ -134,7 +135,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
         <div className="space-y-4">
           <label className="block text-base font-bold text-slate-900">YouTube URL</label>
           <input
-            className="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-800 focus:border-red-800 text-slate-900 placeholder:text-slate-400"
+            className={inputClass}
             placeholder="https://youtube.com/..."
             value={settings.youtubeUrl ?? ''}
             maxLength={2000}
@@ -155,7 +156,7 @@ export default function SettingsTab({ settings, onUpdateSettings, onApply }: Set
             setFeedback(true);
             window.setTimeout(() => setFeedback(false), 3000);
           }}
-          className="bg-red-800 hover:bg-red-900 text-white font-semibold py-3 px-6 rounded-xl transition-colors focus:outline-none focus:ring-2 focus:ring-red-800 focus:ring-offset-2"
+          className={buttonClass('primary', 'md')}
         >
           Apply Global Changes
         </button>

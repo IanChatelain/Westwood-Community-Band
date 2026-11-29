@@ -2,6 +2,8 @@
 
 import React from 'react';
 import { SidebarBlock, SidebarBlockType, SidebarFeeItem } from '@/types';
+import { Plus, Trash2, X, GripVertical, PanelRight } from 'lucide-react';
+import { Button, IconButton, DragHandle, SortableList, ConfirmDialog, EmptyState, inputClass, cx } from '@/components/cms/ui';
 
 interface GlobalSidebarEditorProps {
   blocks: SidebarBlock[];
@@ -42,10 +44,41 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
     onChange(blocks.map((b) => (b.id === id ? { ...b, ...updates } : b)));
   };
 
+  const [pendingRemoveId, setPendingRemoveId] = React.useState<string | null>(null);
+  const pendingBlock = blocks.find((b) => b.id === pendingRemoveId);
+  const sorted = [...blocks].sort((a, b) => a.order - b.order);
+  const typeLabel = (b: SidebarBlock) =>
+    (b.type === 'custom' && b.title?.trim()) || SIDEBAR_BLOCK_TYPES.find((t) => t.value === b.type)?.label || b.type;
+
   return (
     <div className="space-y-5">
-      <div className="space-y-4">
-        {[...blocks].sort((a, b) => a.order - b.order).map((block) => {
+      {pendingBlock && (
+        <ConfirmDialog
+          title={`Remove the ${typeLabel(pendingBlock)} block?`}
+          description="It will disappear from the sidebar on every page once you save the sidebar."
+          confirmLabel="Remove block"
+          onConfirm={() => { removeBlock(pendingBlock.id); setPendingRemoveId(null); }}
+          onCancel={() => setPendingRemoveId(null)}
+        />
+      )}
+      {sorted.length === 0 ? (
+        <EmptyState icon={PanelRight}>The sidebar is empty. Add a block below.</EmptyState>
+      ) : (
+        <SortableList
+          items={sorted}
+          getId={(b) => b.id}
+          onReorder={(next) => onChange(next.map((b, i) => ({ ...b, order: i })))}
+          noun="block"
+          ariaLabel="Sidebar blocks"
+          getItemLabel={(b) => `${typeLabel(b)} block`}
+          className="space-y-3"
+          renderOverlay={(b) => (
+            <div className="flex items-center gap-2 px-2 py-2 bg-white border border-slate-300 rounded-lg">
+              <span className="text-slate-500"><GripVertical size={16} /></span>
+              <span className="text-sm font-semibold text-slate-700">{typeLabel(b)}</span>
+            </div>
+          )}
+          renderItem={(block, { handleProps, isDragging }) => {
           const isRehearsals = block.type === 'rehearsals';
           const isFees = block.type === 'fees';
           const isContact = block.type === 'contact';
@@ -59,57 +92,53 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
                 : [];
 
           return (
-            <div key={block.id} className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-slate-700 capitalize">{block.type}</span>
-                <button
-                  onClick={() => removeBlock(block.id)}
-                  className="text-slate-500 hover:text-red-800 text-base leading-none transition-colors"
-                >
-                  &times;
-                </button>
+            <div className="p-3 bg-slate-50/70 rounded-lg border border-slate-200 space-y-3">
+              <div className="flex items-center gap-1.5 -ml-1">
+                <DragHandle {...handleProps} label={`Reorder ${typeLabel(block)} block`} isDragging={isDragging} />
+                <span className="flex-1 text-sm font-semibold text-slate-700">{typeLabel(block)}</span>
+                <IconButton label={`Remove ${typeLabel(block)} block`} icon={Trash2} tone="danger" onClick={() => setPendingRemoveId(block.id)} />
               </div>
 
               {isRehearsals && (
                 <div className="grid grid-cols-2 gap-2">
                   <input
-                    className="col-span-2 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={cx(inputClass, 'col-span-2')}
                     value={block.title ?? 'Rehearsals'}
                     onChange={(e) => updateBlock(block.id, { title: e.target.value })}
                     placeholder="Title (e.g. Rehearsals)"
                   />
                   <input
-                    className="p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.day ?? 'Thursday Evenings'}
                     onChange={(e) => updateBlock(block.id, { day: e.target.value })}
                     placeholder="Day (e.g. Thursday Evenings)"
                   />
                   <input
-                    className="p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.time ?? '7:15 to 9:15 p.m.'}
                     onChange={(e) => updateBlock(block.id, { time: e.target.value })}
                     placeholder="Time (e.g. 7:15 to 9:15 p.m.)"
                   />
                   <input
-                    className="col-span-2 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={cx(inputClass, 'col-span-2')}
                     value={block.venueName ?? 'The Band Room'}
                     onChange={(e) => updateBlock(block.id, { venueName: e.target.value })}
                     placeholder="Venue (e.g. The Band Room)"
                   />
                   <input
-                    className="col-span-2 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={cx(inputClass, 'col-span-2')}
                     value={block.addressLine1 ?? 'John Taylor Collegiate'}
                     onChange={(e) => updateBlock(block.id, { addressLine1: e.target.value })}
                     placeholder="Address line 1 (e.g. John Taylor Collegiate)"
                   />
                   <input
-                    className="col-span-2 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={cx(inputClass, 'col-span-2')}
                     value={block.addressLine2 ?? '470 Hamilton Avenue, Winnipeg, Manitoba'}
                     onChange={(e) => updateBlock(block.id, { addressLine2: e.target.value })}
                     placeholder="Address line 2 (e.g. 470 Hamilton Ave, Winnipeg)"
                   />
                   <input
-                    className="col-span-2 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={cx(inputClass, 'col-span-2')}
                     value={
                       block.mapUrl ?? 'https://maps.google.ca/maps?q=470+Hamilton+Avenue,+Winnipeg,+MB'
                     }
@@ -122,13 +151,13 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
               {isFees && (
                 <div className="space-y-3">
                   <input
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.title ?? 'Membership Fees'}
                     onChange={(e) => updateBlock(block.id, { title: e.target.value })}
                     placeholder="Title (e.g. Membership Fees)"
                   />
                   <input
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.seasonLabel ?? 'Band Season: September to June'}
                     onChange={(e) => updateBlock(block.id, { seasonLabel: e.target.value })}
                     placeholder="Season note (e.g. Band Season: September to June)"
@@ -138,7 +167,7 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
                     {effectiveFeeItems.map((item, idx) => (
                       <div key={idx} className="flex gap-2">
                         <input
-                          className="flex-1 min-w-0 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                          className={cx(inputClass, 'flex-1 min-w-0')}
                           value={item.label}
                           onChange={(e) => {
                             const items = [...effectiveFeeItems];
@@ -148,7 +177,7 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
                           placeholder="Label"
                         />
                         <input
-                          className="w-24 p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                          className={inputClass.replace('w-full', 'w-24 shrink-0')}
                           value={item.amount}
                           onChange={(e) => {
                             const items = [...effectiveFeeItems];
@@ -157,26 +186,28 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
                           }}
                           placeholder="Amount"
                         />
-                        <button
-                          className="text-slate-500 hover:text-red-800 px-2 transition-colors"
+                        <IconButton
+                          label="Remove fee"
+                          icon={X}
+                          tone="danger"
+                          className="self-center"
                           onClick={() => {
                             const items = effectiveFeeItems.filter((_, i) => i !== idx);
                             updateBlock(block.id, { feeItems: items });
                           }}
-                        >
-                          &times;
-                        </button>
+                        />
                       </div>
                     ))}
-                    <button
-                      className="text-sm text-slate-600 hover:text-red-800 border border-slate-200 rounded-lg px-3 py-2 hover:border-red-800/40 transition-colors"
+                    <Button
+                      size="xs"
+                      icon={Plus}
                       onClick={() => {
                         const items: SidebarFeeItem[] = [...effectiveFeeItems, { label: '', amount: '' }];
                         updateBlock(block.id, { feeItems: items });
                       }}
                     >
-                      + Add fee
-                    </button>
+                      Add fee
+                    </Button>
                   </div>
                 </div>
               )}
@@ -184,13 +215,13 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
               {isContact && (
                 <div className="space-y-3">
                   <input
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.title ?? 'Contact'}
                     onChange={(e) => updateBlock(block.id, { title: e.target.value })}
                     placeholder="Title (e.g. Contact)"
                   />
                   <textarea
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400 resize-y"
+                    className={cx(inputClass, 'resize-y')}
                     rows={2}
                     value={block.body ?? ''}
                     onChange={(e) => updateBlock(block.id, { body: e.target.value })}
@@ -198,13 +229,13 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
-                      className="p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                      className={inputClass}
                       value={block.linkLabel ?? 'Get in Touch'}
                       onChange={(e) => updateBlock(block.id, { linkLabel: e.target.value })}
                       placeholder="Button label (e.g. Get in Touch)"
                     />
                     <input
-                      className="p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                      className={inputClass}
                       value={block.href ?? '/contact'}
                       onChange={(e) => updateBlock(block.id, { href: e.target.value })}
                       placeholder="Button link (e.g. /contact)"
@@ -216,13 +247,13 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
               {isCustom && (
                 <div className="space-y-3">
                   <input
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400"
+                    className={inputClass}
                     value={block.title ?? ''}
                     onChange={(e) => updateBlock(block.id, { title: e.target.value })}
                     placeholder="Title"
                   />
                   <textarea
-                    className="w-full p-2 border border-slate-200 rounded-lg bg-white text-slate-900 text-sm focus:ring-2 focus:ring-red-800 focus:border-red-800 outline-none placeholder:text-slate-400 resize-y"
+                    className={cx(inputClass, 'resize-y')}
                     rows={3}
                     value={block.content ?? ''}
                     onChange={(e) => updateBlock(block.id, { content: e.target.value })}
@@ -232,18 +263,16 @@ export default function GlobalSidebarEditor({ blocks, onChange }: GlobalSidebarE
               )}
             </div>
           );
-        })}
-      </div>
+          }}
+        />
+      )}
 
-      <div className="flex flex-wrap gap-2 pt-2">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide mr-1">Add block</span>
         {SIDEBAR_BLOCK_TYPES.map(({ value, label }) => (
-          <button
-            key={value}
-            onClick={() => addBlock(value)}
-            className="px-3 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:border-red-800/40 hover:text-red-800 transition-colors"
-          >
-            + {label}
-          </button>
+          <Button key={value} size="sm" icon={Plus} onClick={() => addBlock(value)}>
+            {label}
+          </Button>
         ))}
       </div>
     </div>
