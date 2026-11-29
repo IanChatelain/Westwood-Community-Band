@@ -27,8 +27,10 @@ import {
   MAX_UPLOAD_BYTES,
   QUALITY_PRESETS,
   WAVEFORM_STEP,
+  canCutWithoutShrinking,
   canProcessVideo,
   computeWaveform,
+  estimateFastPartBytes,
   estimatePartBytes,
   exportPart,
   formatBytes,
@@ -64,7 +66,7 @@ const MIN_GAP = 1;
 const SEEK_STEP = 10;
 const ORIGINAL_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', ''];
 
-type QualityChoice = QualityPreset | 'original';
+type QualityChoice = QualityPreset | 'fast' | 'original';
 
 // ---------------------------------------------------------------------------
 // Cuts + per-part settings, kept together so splitting/merging keeps names straight.
@@ -151,7 +153,7 @@ interface Part {
 
 type PartStatus =
   | { state: 'waiting' }
-  | { state: 'shrinking'; progress: number }
+  | { state: 'shrinking'; progress: number; fast: boolean }
   | { state: 'uploading'; progress: number }
   | { state: 'done' }
   | { state: 'failed'; message: string }
@@ -286,16 +288,35 @@ export default function VideoPrepDialog({ file, mode, titleSuffix, uploadPart, o
   }, [cuts, meta, duration, baseName]);
 
   const includedParts = parts.filter((p) => p.include);
-  const usingOriginal = quality === 'original';
+  const fastAvailable = supported !== false && canCutWithoutShrinking(info);
+  const fastEstimate = (p: Part) => estimateFastPartBytes(p.end - p.start, file.size, duration);
   const estimateFor = (p: Part) =>
-    usingOriginal ? file.size : estimatePartBytes(p.end - p.start, quality as QualityPreset, info ?? undefined);
+    quality === 'original'
+      ? file.size
+      : quality === 'fast'
+        ? fastEstimate(p)
+        : estimatePartBytes(p.end - p.start, quality, info ?? undefined);
   const tooBig = includedParts.filter((p) => estimateFor(p) > MAX_UPLOAD_BYTES);
   const totalEstimate = includedParts.reduce((sum, p) => sum + estimateFor(p), 0);
 
+  // "Fast" only works when every part it would upload fits under the size limit.
+  const fastFits = fastAvailable && includedParts.length > 0 && includedParts.every((p) => fastEstimate(p) <= MAX_UPLOAD_BYTES);
+
   useEffect(() => {
-    // Cutting means re-encoding, so the "upload unchanged" choice no longer applies.
-    if (cuts.length > 0 && quality === 'original' && supported) setQuality('recommended');
-  }, [cuts.length, quality, supported]);
+    // Cutting can't upload the file unchanged; use the fast cut (or shrinking) instead.
+    if (cuts.length > 0 && quality === 'original' && supported) setQuality(fastFits ? 'fast' : 'recommended');
+  }, [cuts.length, quality, supported, fastFits]);
+
+  // Pick "Fast" by default once we know it's possible — until the person picks a quality themselves.
+  const qualityTouched = useRef(false);
+  useEffect(() => {
+    if (!fastFits && quality === 'fast') setQuality('recommended');
+    else if (fastFits && quality === 'recommended' && !qualityTouched.current) setQuality('fast');
+  }, [fastFits, quality]);
+  const chooseQuality = (q: QualityChoice) => {
+    qualityTouched.current = true;
+    setQuality(q);
+  };
 
   const addCutAtPlayhead = () => {
     const t = currentTime;
@@ -348,14 +369,32 @@ export default function VideoPrepDialog({ file, mode, titleSuffix, uploadPart, o
     const original = quality === 'original';
     const multiple = parts.length > 1;
 
+    const fail = (p: Part, err: unknown) => {
+      if (isCancelError(err) || controller.signal.aborted) {
+        setStatus(p.index, { state: 'stopped' });
+      } else {
+        console.error('[VideoPrepDialog] part failed', err);
+        const message = err instanceof VideoPrepError ? err.message : 'Something went wrong while preparing this part.';
+        setStatus(p.index, { state: 'failed', message });
+      }
+    };
+
+    // Shrink one part at a time (the video encoder is the bottleneck), but upload in the background,
+    // so the next part is being shrunk while the previous one uploads. Uploads go one after another too,
+    // so parts still appear on the page in order. At most one finished part waits for its upload,
+    // so a fast cut of a long recording doesn't pile every part up in memory.
+    let uploads: Promise<void> = Promise.resolve();
+    let beforeLast: Promise<void> = Promise.resolve();
+    const fast = quality === 'fast';
     for (const p of toDo) {
+      await beforeLast;
       if (controller.signal.aborted) { setStatus(p.index, { state: 'stopped' }); continue; }
+      let out: File;
       try {
-        let out: File;
         if (original) {
           out = file;
         } else {
-          setStatus(p.index, { state: 'shrinking', progress: 0 });
+          setStatus(p.index, { state: 'shrinking', progress: 0, fast });
           out = await exportPart(
             file,
             {
@@ -364,28 +403,34 @@ export default function VideoPrepDialog({ file, mode, titleSuffix, uploadPart, o
               preset: quality,
               fileName: multiple ? `${baseName}-part-${p.index + 1}.mp4` : `${baseName}.mp4`,
             },
-            (progress) => setStatus(p.index, { state: 'shrinking', progress }),
+            (progress) => setStatus(p.index, { state: 'shrinking', progress, fast }),
             controller.signal,
           );
         }
-        if (out.size > MAX_UPLOAD_BYTES) {
-          setStatus(p.index, { state: 'failed', message: `Still too big (${formatBytes(out.size)}). Add a cut to make this part shorter.` });
-          continue;
-        }
-        setStatus(p.index, { state: 'uploading', progress: 0 });
-        const caption = p.isDefaultName && !multiple ? null : p.name;
-        const error = await uploadPart({ file: out, caption }, (progress) => setStatus(p.index, { state: 'uploading', progress }));
-        setStatus(p.index, error ? { state: 'failed', message: error } : { state: 'done' });
       } catch (err) {
-        if (isCancelError(err) || controller.signal.aborted) {
-          setStatus(p.index, { state: 'stopped' });
-        } else {
-          console.error('[VideoPrepDialog] part failed', err);
-          const message = err instanceof VideoPrepError ? err.message : 'Something went wrong while shrinking this part.';
-          setStatus(p.index, { state: 'failed', message });
-        }
+        fail(p, err);
+        continue;
       }
+      if (out.size > MAX_UPLOAD_BYTES) {
+        setStatus(p.index, { state: 'failed', message: `Still too big (${formatBytes(out.size)}). Add a cut to make this part shorter.` });
+        continue;
+      }
+      // Stays at 100% until its turn to upload comes.
+      setStatus(p.index, { state: 'shrinking', progress: 1, fast });
+      const caption = p.isDefaultName && !multiple ? null : p.name;
+      beforeLast = uploads;
+      uploads = uploads.then(async () => {
+        if (controller.signal.aborted) { setStatus(p.index, { state: 'stopped' }); return; }
+        setStatus(p.index, { state: 'uploading', progress: 0 });
+        try {
+          const error = await uploadPart({ file: out, caption }, (progress) => setStatus(p.index, { state: 'uploading', progress }));
+          setStatus(p.index, error ? { state: 'failed', message: error } : { state: 'done' });
+        } catch (err) {
+          fail(p, err);
+        }
+      });
     }
+    await uploads;
     abortRef.current = null;
     setStopping(false);
     setPhase('finished');
@@ -594,8 +639,16 @@ export default function VideoPrepDialog({ file, mode, titleSuffix, uploadPart, o
 
             <QualityPicker
               value={quality}
-              onChange={setQuality}
+              onChange={chooseQuality}
               shrinkAvailable={supported !== false}
+              fastAvailable={fastFits}
+              fastHint={
+                fastFits
+                  ? 'Fastest — no shrinking, original sound. Bigger files; cuts may land a second or two early.'
+                  : !fastAvailable
+                    ? 'Not available for this video’s format'
+                    : 'A part is too big to upload without shrinking'
+              }
               originalAvailable={canUploadOriginal && cuts.length === 0}
               originalHint={
                 !canUploadOriginal
@@ -971,16 +1024,21 @@ function QualityPicker({
   value,
   onChange,
   shrinkAvailable,
+  fastAvailable,
+  fastHint,
   originalAvailable,
   originalHint,
 }: {
   value: QualityChoice;
   onChange: (q: QualityChoice) => void;
   shrinkAvailable: boolean;
+  fastAvailable: boolean;
+  fastHint: string;
   originalAvailable: boolean;
   originalHint: string;
 }) {
   const options: { value: QualityChoice; label: string; detail: string; disabled: boolean }[] = [
+    { value: 'fast', label: 'Fast (no shrinking)', detail: fastHint, disabled: !fastAvailable },
     { value: 'recommended', label: QUALITY_PRESETS.recommended.label, detail: QUALITY_PRESETS.recommended.detail, disabled: !shrinkAvailable },
     { value: 'high', label: QUALITY_PRESETS.high.label, detail: QUALITY_PRESETS.high.detail, disabled: !shrinkAvailable },
     { value: 'original', label: 'Upload unchanged', detail: originalHint, disabled: !originalAvailable },
@@ -988,7 +1046,7 @@ function QualityPicker({
   return (
     <fieldset>
       <legend className={labelClass}>Quality</legend>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         {options.map((o) => (
           <label
             key={o.value}
@@ -1103,7 +1161,7 @@ function StatusIcon({ status }: { status: PartStatus }) {
 function statusText(s: PartStatus): string {
   switch (s.state) {
     case 'waiting': return 'Waiting…';
-    case 'shrinking': return `Shrinking… ${Math.round(s.progress * 100)}%`;
+    case 'shrinking': return `${s.fast ? 'Cutting' : 'Shrinking'}… ${Math.round(s.progress * 100)}%`;
     case 'uploading': return `Uploading… ${Math.round(s.progress * 100)}%`;
     case 'done': return 'Uploaded';
     case 'failed': return s.message;
