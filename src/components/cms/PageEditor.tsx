@@ -9,6 +9,7 @@ import PageContent from '@/components/ui/PageContent';
 import { getPageRevisions, saveSettings, type PageRevisionSummary } from '@/lib/cms';
 import GlobalSidebarEditor from '@/components/cms/admin/GlobalSidebarEditor';
 import { DEFAULT_SIDEBAR_BLOCKS } from '@/constants';
+import { loadPageDraft, savePageDraft, clearPageDraft } from '@/lib/pageDrafts';
 
 interface PageEditorProps {
   page: PageConfig;
@@ -39,6 +40,7 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
   const [loadingHistory, setLoadingHistory] = React.useState(false);
   const [restoringId, setRestoringId] = React.useState<string | null>(null);
   const [lastRestoredRevisionId, setLastRestoredRevisionId] = React.useState<string | null>(null);
+  const [restoredDraft, setRestoredDraft] = React.useState<{ savedAt: number; staleBase: boolean } | null>(null);
 
   const [sidebarEditorOpen, setSidebarEditorOpen] = React.useState(false);
   const [sidebarDraft, setSidebarDraft] = React.useState<SidebarBlock[]>([]);
@@ -104,14 +106,27 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
 
   React.useEffect(() => {
     const p = { ...page, blocks: undefined };
-    setEditedPage(p);
     lastSavedRef.current = p;
+    // Bring back any unsaved draft left from a previous visit (tab closed, refresh, crash).
+    const draft = loadPageDraft(page.id);
+    const baseJson = JSON.stringify(p);
+    if (draft && JSON.stringify({ ...draft.page, blocks: undefined }) !== baseJson) {
+      setEditedPage({ ...draft.page, blocks: undefined });
+      setRestoredDraft({ savedAt: draft.savedAt, staleBase: draft.base !== baseJson });
+    } else {
+      if (draft) clearPageDraft(page.id);
+      setEditedPage(p);
+      setRestoredDraft(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
 
   const handleRevert = () => {
     const saved = lastSavedRef.current;
     setEditedPage(saved);
     revertPage(page.id, saved);
+    clearPageDraft(page.id);
+    setRestoredDraft(null);
   };
 
   const hasUnsavedChanges = !pageConfigEqual(editedPage, lastSavedRef.current);
@@ -120,6 +135,43 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
     onDirtyChange?.(hasUnsavedChanges);
   }, [hasUnsavedChanges, onDirtyChange]);
 
+  // Auto-save the in-progress edit as a local draft (not published) so it survives leaving the page.
+  const latestRef = React.useRef({ editedPage, pageId: page.id, dirty: hasUnsavedChanges });
+  latestRef.current = { editedPage, pageId: page.id, dirty: hasUnsavedChanges };
+
+  const flushDraft = React.useCallback(() => {
+    const { editedPage: ep, pageId, dirty } = latestRef.current;
+    // Guard against writing one page's edits under another page's id while switching pages.
+    if (!dirty || ep.id !== pageId) return;
+    savePageDraft(pageId, ep, JSON.stringify(lastSavedRef.current));
+  }, []);
+
+  React.useEffect(() => {
+    if (!hasUnsavedChanges || editedPage.id !== page.id) return;
+    const t = window.setTimeout(flushDraft, 400);
+    return () => window.clearTimeout(t);
+  }, [editedPage, hasUnsavedChanges, page.id, flushDraft]);
+
+  React.useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') flushDraft(); };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      flushDraft();
+      if (latestRef.current.dirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      flushDraft();
+      window.removeEventListener('pagehide', flushDraft);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [flushDraft]);
+
   const handleSave = React.useCallback(async () => {
     setSaving(true);
     const toSave: PageConfig = { ...editedPage, blocks: undefined };
@@ -127,6 +179,8 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
     setSaving(false);
     if (ok) {
       lastSavedRef.current = toSave;
+      clearPageDraft(toSave.id);
+      setRestoredDraft(null);
       setShowSavedFeedback(true);
       setSaveError(false);
     } else {
@@ -163,6 +217,8 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       const p = { ...restored, blocks: undefined };
       setEditedPage(p);
       lastSavedRef.current = p;
+      clearPageDraft(page.id);
+      setRestoredDraft(null);
       setLastRestoredRevisionId(revisionId);
       setShowSavedFeedback(true);
       window.setTimeout(() => setShowSavedFeedback(false), 3000);
@@ -251,7 +307,12 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
         <div className="flex-1" />
         <div className="flex items-center gap-2">
           {hasUnsavedChanges && (
-            <span className="text-[10px] font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded">Unsaved</span>
+            <span
+              className="text-[10px] font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded"
+              title="Your edits are kept as a draft on this device. Click Save to publish."
+            >
+              Draft saved · not published
+            </span>
           )}
           {showSavedFeedback && (
             <span className="text-[10px] font-medium text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Saved</span>
@@ -289,6 +350,39 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
           </button>
         </div>
       </div>
+
+      {restoredDraft && hasUnsavedChanges && (
+        <div className="flex flex-wrap items-start gap-3 mb-4 px-4 py-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 text-sm text-amber-900">
+          <div className="flex-1 min-w-[200px]">
+            <p>
+              Restored your unsaved draft from{' '}
+              <strong>{new Date(restoredDraft.savedAt).toLocaleString()}</strong>. It isn&apos;t published until you click <strong>Save</strong>.
+            </p>
+            {restoredDraft.staleBase && (
+              <p className="mt-1 text-amber-800">
+                Note: this page has been published since this draft was made. Saving will replace those changes.
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRevert}
+              className="px-3 py-1.5 rounded-lg font-medium text-xs border border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+            >
+              Discard draft
+            </button>
+            <button
+              type="button"
+              onClick={() => setRestoredDraft(null)}
+              className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-100"
+              aria-label="Dismiss"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Phone/tablet: switch between the section editor and the preview */}
       <div className="lg:hidden flex p-1 mb-3 bg-slate-200 rounded-xl" role="tablist" aria-label="Editor view">
