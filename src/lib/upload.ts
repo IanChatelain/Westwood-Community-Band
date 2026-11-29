@@ -1,4 +1,4 @@
-import { requestUploadUrl } from '@/app/actions/r2-upload';
+import { ensureUploadCors, requestUploadUrl } from '@/app/actions/r2-upload';
 
 type UploadFolder = 'images' | 'recordings' | 'documents' | 'videos';
 
@@ -37,27 +37,72 @@ export async function uploadToR2(
     return { url: null, fileSize: null, error: ticket.error ?? 'No upload URL returned' };
   }
 
-  try {
-    const response = await fetch(ticket.uploadUrl, {
+  const put = () =>
+    fetch(ticket.uploadUrl, {
       method: 'PUT',
       body: file,
       headers: { 'Content-Type': ticket.contentType },
     });
 
-    if (!response.ok) {
-      return { url: null, fileSize: null, error: `Upload failed (HTTP ${response.status})` };
-    }
-
-    return {
-      url: ticket.publicUrl,
-      fileSize: formatFileSize(file.size),
-      error: null,
-    };
+  let response: Response;
+  try {
+    response = await put();
   } catch {
+    // The browser refused the cross-origin PUT (or the network dropped). Ask the
+    // server to make sure the bucket's CORS policy allows this site, then retry once.
+    const blocked = await recoverFromBlockedUpload();
+    if (blocked.retry) {
+      try {
+        response = await put();
+      } catch {
+        return { url: null, fileSize: null, error: blocked.messageIfRetryFails };
+      }
+    } else {
+      return { url: null, fileSize: null, error: blocked.message };
+    }
+  }
+
+  if (!response.ok) {
+    return { url: null, fileSize: null, error: `Upload failed (HTTP ${response.status})` };
+  }
+
+  return {
+    url: ticket.publicUrl,
+    fileSize: formatFileSize(file.size),
+    error: null,
+  };
+}
+
+type BlockedUploadOutcome =
+  | { retry: true; messageIfRetryFails: string }
+  | { retry: false; message: string };
+
+async function recoverFromBlockedUpload(): Promise<BlockedUploadOutcome> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'this website';
+  let result: Awaited<ReturnType<typeof ensureUploadCors>>;
+  try {
+    result = await ensureUploadCors();
+  } catch {
+    return { retry: false, message: blockedMessage(origin) };
+  }
+
+  if (result.status === 'added') {
+    // Give the storage server a moment to apply the new policy.
+    await new Promise((r) => setTimeout(r, 2000));
     return {
-      url: null,
-      fileSize: null,
-      error: 'Upload was blocked by the storage server. An admin needs to allow this website in the R2 bucket CORS settings (see docs/CLOUD_SETUP.md).',
+      retry: true,
+      messageIfRetryFails: `The storage server was just updated to allow uploads from ${result.origin}. Wait a minute and try again.`,
     };
   }
+  if (result.status === 'already-allowed') {
+    return {
+      retry: true,
+      messageIfRetryFails: 'The upload could not reach the storage server. Check your connection and try again.',
+    };
+  }
+  return { retry: false, message: blockedMessage(result.origin ?? origin) };
+}
+
+function blockedMessage(origin: string): string {
+  return `Upload was blocked: the storage bucket does not allow uploads from ${origin}, and the site could not add it automatically. An admin needs to add ${origin} to the R2 bucket's CORS policy (see docs/CLOUD_SETUP.md).`;
 }

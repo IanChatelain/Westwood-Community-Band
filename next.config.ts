@@ -11,7 +11,7 @@ function getR2RemotePatterns(): NextConfig["images"] extends { remotePatterns?: 
           protocol: u.protocol.replace(":", "") as "http" | "https",
           hostname: u.hostname,
           pathname: "/**",
-          port: "",
+          port: u.port,
           search: "",
         },
       ] as NextConfig["images"] extends { remotePatterns?: infer R } ? R : never;
