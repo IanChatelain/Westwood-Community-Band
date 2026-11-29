@@ -69,9 +69,18 @@ You have two options:
 
 ### 2.3 CORS (required for uploads)
 
-The admin uploads files straight from the browser to R2 using presigned URLs, so the bucket must allow the site's origin. Without this, every upload fails with "Upload was blocked by the storage server".
+The admin uploads files straight from the browser to R2 using presigned URLs, so the bucket's CORS policy must allow the address the admin is using (e.g. `https://westwoodcommunityband.ca`).
 
-In R2 → your bucket → **Settings** → **CORS Policy**, paste the contents of [`r2-cors.json`](../r2-cors.json). It allows `https://westwoodcommunityband.ca`, `https://www.westwoodcommunityband.ca` and `http://localhost:3000`. Add any other domain admins use (e.g. a `*.vercel.app` preview URL).
+**Automatic:** when a browser upload is blocked, the site asks the server to add its own address to the bucket's CORS policy (`ensureUploadCors` in `src/app/actions/r2-upload.ts`) and retries the upload once. This needs an R2 API token that may edit bucket settings (Cloudflare: **Admin Read & Write**). With an object-only token the upload fails with a message naming the exact address to add.
+
+**Manual (one-off):** with an Admin Read & Write token in `.env`, run
+
+```bash
+npm run r2:cors                                   # origins from r2-cors.json
+npm run r2:cors -- https://something.vercel.app   # plus any other address admins use
+```
+
+or, in R2 → your bucket → **Settings** → **CORS Policy**, paste the contents of [`r2-cors.json`](../r2-cors.json). It allows `https://westwoodcommunityband.ca`, `https://www.westwoodcommunityband.ca` and `http://localhost:3000`. Add any other domain admins use (e.g. a `*.vercel.app` preview URL).
 
 ---
 

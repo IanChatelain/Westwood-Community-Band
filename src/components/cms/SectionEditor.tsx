@@ -369,10 +369,20 @@ function SortableSectionItem({
       role="listitem"
       aria-label={`${displayTitle} (${typeLabel}) section`}
     >
-      <button
-        type="button"
+      {/* A div, not a <button>: the header holds the Drag, Move and Remove buttons,
+          and buttons can't be nested. */}
+      <div
+        role="button"
+        tabIndex={0}
         onClick={onToggleExpand}
-        className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-slate-50"
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggleExpand();
+          }
+        }}
+        className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-slate-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
         aria-expanded={isExpanded}
         aria-controls={panelId}
       >
@@ -421,7 +431,7 @@ function SortableSectionItem({
             <Trash2 size={14} />
           </button>
         </div>
-      </button>
+      </div>
       {isExpanded && (
         <div
           id={panelId}
@@ -817,16 +827,22 @@ function GalleryEventsEditor({
         </button>
       </div>
       {events.length === 0 && (
-        <p className="text-xs text-slate-500 py-2">No events yet. Click &quot;Add Event&quot; to create one.</p>
+        <p className="text-xs text-slate-500 py-2">No events yet. Click &quot;Add Event&quot;, then upload photos, videos and recordings into it.</p>
       )}
       {events.map((ev, idx) => {
         const isOpen = expandedEventId === ev.id;
         return (
           <div key={ev.id} className="border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isOpen}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedEventId(isOpen ? null : ev.id); }
+              }}
               onClick={() => setExpandedEventId(isOpen ? null : ev.id)}
-              className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-100"
+              className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-slate-100 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
             >
               <div className="flex items-center gap-2 min-w-0">
                 {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -850,7 +866,7 @@ function GalleryEventsEditor({
                   <Trash2 size={12} />
                 </button>
               </div>
-            </button>
+            </div>
             {isOpen && (
               <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-200">
                 <div>
@@ -953,6 +969,113 @@ function generateVideoThumbnailFile(file: File, captureTimeSeconds = 1): Promise
 
     video.addEventListener('error', () => { cleanup(); resolve(null); });
   });
+}
+
+/** One message for a batch of failed video uploads that keeps the reason visible. */
+function summarizeVideoUploadErrors(errors: { name: string; reason: string }[], total: number): string {
+  const reasons = [...new Set(errors.map((e) => e.reason))];
+  const head = total === 1 ? 'Video failed to upload' : errors.length === total ? `All ${total} videos failed to upload` : `${errors.length} of ${total} videos failed to upload`;
+  if (reasons.length === 1) return `${head}: ${reasons[0]}`;
+  return `${head}: ${errors.map((e) => `${e.name}: ${e.reason}`).join('; ')}`;
+}
+
+/**
+ * Upload / Replace button for a single media item's file (video, recording or
+ * video thumbnail). Deletes the old file from storage after a successful upload.
+ */
+function MediaSlotUploadButton({
+  kind,
+  currentUrl,
+  currentThumbnailUrl,
+  onUploaded,
+}: {
+  kind: 'video' | 'audio' | 'thumbnail';
+  currentUrl?: string;
+  currentThumbnailUrl?: string;
+  onUploaded: (updates: Partial<GalleryMediaItem>) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const accept =
+    kind === 'video' ? 'video/mp4,video/webm,video/quicktime,.mov,.m4v'
+      : kind === 'audio' ? 'audio/*'
+        : 'image/jpeg,image/png,image/gif,image/webp';
+  const noun = kind === 'video' ? 'Video' : kind === 'audio' ? 'Recording' : 'Thumbnail';
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setUploading(true);
+    try {
+      let updates: Partial<GalleryMediaItem> | null = null;
+      if (kind === 'video') {
+        const result = await uploadVideoWithThumbnail(file);
+        if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
+        updates = {
+          url: result.url,
+          ...(result.fileSize ? { fileSize: result.fileSize } : {}),
+          ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+        };
+      } else if (kind === 'audio') {
+        const duration = await getMediaAudioDuration(file);
+        const result = await uploadToR2(file, 'recordings');
+        if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
+        updates = {
+          url: result.url,
+          ...(result.fileSize ? { fileSize: result.fileSize } : {}),
+          ...(duration ? { duration } : {}),
+        };
+      } else {
+        const result = await uploadToR2(file, 'images');
+        if (result.error || !result.url) { setError(result.error ?? 'Upload failed'); return; }
+        updates = { thumbnailUrl: result.url };
+      }
+      // Remove the files this upload replaced (best-effort; external links are ignored).
+      try {
+        if (kind === 'thumbnail') {
+          if (currentThumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
+        } else {
+          if (currentUrl) await deleteR2ObjectByUrl(currentUrl);
+          if (kind === 'video' && currentThumbnailUrl && updates.thumbnailUrl) await deleteR2ObjectByUrl(currentThumbnailUrl);
+        }
+      } catch {
+        // ignore
+      }
+      onUploaded(updates);
+    } catch {
+      setError('Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const hasFile = kind === 'thumbnail' ? Boolean(currentThumbnailUrl) : Boolean(currentUrl);
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleFile(f);
+          e.target.value = '';
+        }}
+      />
+      <button
+        type="button"
+        disabled={uploading}
+        onClick={() => inputRef.current?.click()}
+        className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors"
+      >
+        <Upload size={10} /> {uploading ? 'Uploading...' : `${hasFile ? 'Replace' : 'Upload'} ${noun.toLowerCase()}`}
+      </button>
+      {error && <span className="text-[10px] text-red-600">{error}</span>}
+    </div>
+  );
 }
 
 async function uploadVideoWithThumbnail(
@@ -1121,14 +1244,14 @@ function GalleryMediaEditor({
     }
     setAddImageError(null);
     setAddingVideo(true);
-    const errors: string[] = [];
+    const errors: { name: string; reason: string }[] = [];
     let currentItems = [...items];
     for (let i = 0; i < files.length; i++) {
       setVideoUploadProgress(files.length > 1 ? `Uploading ${i + 1} of ${files.length}...` : 'Uploading...');
       try {
         const result = await uploadVideoWithThumbnail(files[i]);
         if (result.error) {
-          errors.push(`${files[i].name}: ${result.error}`);
+          errors.push({ name: files[i].name, reason: result.error });
         } else if (result.url) {
           const id = Math.random().toString(36).substring(2, 11);
           currentItems = [...currentItems, {
@@ -1141,15 +1264,11 @@ function GalleryMediaEditor({
           onChange(currentItems);
         }
       } catch {
-        errors.push(`${files[i].name}: Upload failed`);
+        errors.push({ name: files[i].name, reason: 'Upload failed' });
       }
     }
     if (errors.length > 0) {
-      setAddImageError(
-        errors.length === files.length
-          ? `All ${files.length} videos failed to upload`
-          : `${errors.length} of ${files.length} videos failed: ${errors.join('; ')}`
-      );
+      setAddImageError(summarizeVideoUploadErrors(errors, files.length));
     }
     setVideoUploadProgress(null);
     setAddingVideo(false);
@@ -1272,16 +1391,16 @@ function GalleryMediaEditor({
             }}
           />
           <button type="button" disabled={addingImage} onClick={() => imageInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <ImageIcon size={10} /> {addingImage ? 'Uploading...' : 'Image'}
+            <ImageIcon size={10} /> {addingImage ? 'Uploading...' : 'Upload Image'}
           </button>
           <button type="button" disabled={addingAudio} onClick={() => audioInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <Music size={10} /> {addingAudio ? 'Uploading...' : 'Recording'}
+            <Music size={10} /> {addingAudio ? 'Uploading...' : 'Upload Recording'}
           </button>
           <button type="button" disabled={addingVideo} onClick={() => videoInputRef.current?.click()} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-            <Upload size={10} /> {addingVideo ? (videoUploadProgress ?? 'Uploading...') : 'Video Files'}
+            <Upload size={10} /> {addingVideo ? (videoUploadProgress ?? 'Uploading...') : 'Upload Videos'}
           </button>
           <button type="button" onClick={addVideo} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors">
-            <Video size={10} /> Video URL
+            <Video size={10} /> Add Video Link
           </button>
         </div>
       </div>
@@ -1331,13 +1450,21 @@ function GalleryMediaEditor({
                 onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
               />
             ) : (
-              <input
-                type="url"
-                className={inputClass}
-                value={item.url}
-                onChange={(e) => updateItem(item.id, { url: e.target.value })}
-                placeholder={item.type === 'audio' ? 'Audio file URL' : 'https://youtube.com/watch?v=...'}
-              />
+              <>
+                <input
+                  type="url"
+                  className={inputClass}
+                  value={item.url}
+                  onChange={(e) => updateItem(item.id, { url: e.target.value })}
+                  placeholder={item.type === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'}
+                />
+                <MediaSlotUploadButton
+                  kind={item.type === 'audio' ? 'audio' : 'video'}
+                  currentUrl={item.url || undefined}
+                  currentThumbnailUrl={item.thumbnailUrl}
+                  onUploaded={(updates) => updateItem(item.id, updates)}
+                />
+              </>
             )}
             <input
               type="text"
@@ -1347,13 +1474,20 @@ function GalleryMediaEditor({
               placeholder={item.type === 'audio' ? 'Recording title' : 'Caption (optional)'}
             />
             {item.type === 'video' && (
-              <input
-                type="url"
-                className={inputClass}
-                value={item.thumbnailUrl ?? ''}
-                onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })}
-                placeholder="Thumbnail URL (optional)"
-              />
+              <>
+                <input
+                  type="url"
+                  className={inputClass}
+                  value={item.thumbnailUrl ?? ''}
+                  onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })}
+                  placeholder="Thumbnail URL (optional)"
+                />
+                <MediaSlotUploadButton
+                  kind="thumbnail"
+                  currentThumbnailUrl={item.thumbnailUrl}
+                  onUploaded={(updates) => updateItem(item.id, updates)}
+                />
+              </>
             )}
           </div>
           <div className="flex flex-col gap-0.5 flex-shrink-0">
@@ -1486,11 +1620,11 @@ function DownloadItemUploadButton({
     setError(null);
     setUploading(true);
     try {
-      if (currentUrl) await deleteR2ObjectByUrl(currentUrl);
       const duration = await getAudioDuration(file);
       const result = await uploadToR2(file, 'recordings');
       if (result.error) { setError(result.error); }
       else if (result.url) {
+        if (currentUrl) await deleteR2ObjectByUrl(currentUrl).catch(() => undefined);
         onUploaded(idx, {
           url: result.url,
           fileSize: result.fileSize ?? undefined,
@@ -1505,10 +1639,10 @@ function DownloadItemUploadButton({
     setError(null);
     setUploading(true);
     try {
-      if (currentUrl) await deleteR2ObjectByUrl(currentUrl);
       const result = await uploadToR2(file, 'documents');
       if (result.error) { setError(result.error); }
       else if (result.url) {
+        if (currentUrl) await deleteR2ObjectByUrl(currentUrl).catch(() => undefined);
         onUploaded(idx, {
           url: result.url,
           fileSize: result.fileSize ?? undefined,
@@ -1524,11 +1658,11 @@ function DownloadItemUploadButton({
       <input ref={docRef} type="file" accept=".pdf,.xlsx,.xls,.docx,.doc,.html,.txt,.csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleDoc(f); e.target.value = ''; }} />
       <button type="button" disabled={uploading} onClick={() => audioRef.current?.click()}
         className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-        <Upload size={10} /> {uploading ? 'Uploading...' : 'Audio'}
+        <Upload size={10} /> {uploading ? 'Uploading...' : 'Upload Audio'}
       </button>
       <button type="button" disabled={uploading} onClick={() => docRef.current?.click()}
         className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 disabled:opacity-50 transition-colors">
-        <Upload size={10} /> {uploading ? 'Uploading...' : 'Document'}
+        <Upload size={10} /> {uploading ? 'Uploading...' : 'Upload Document'}
       </button>
       {error && <span className="text-[10px] text-red-600">{error}</span>}
     </div>
@@ -1612,14 +1746,14 @@ function MediaHubItemsEditor({
     }
     setError(null);
     setUploading(true);
-    const errors: string[] = [];
+    const errors: { name: string; reason: string }[] = [];
     let currentItems = [...items];
     for (let i = 0; i < files.length; i++) {
       setUploadProgress(files.length > 1 ? `Uploading ${i + 1} of ${files.length}...` : 'Uploading...');
       try {
         const result = await uploadVideoWithThumbnail(files[i]);
         if (result.error) {
-          errors.push(`${files[i].name}: ${result.error}`);
+          errors.push({ name: files[i].name, reason: result.error });
         } else if (result.url) {
           const id = Math.random().toString(36).substring(2, 11);
           const caption = files[i].name.replace(/\.[^.]+$/, '');
@@ -1634,15 +1768,11 @@ function MediaHubItemsEditor({
           onChange(currentItems);
         }
       } catch {
-        errors.push(`${files[i].name}: Upload failed`);
+        errors.push({ name: files[i].name, reason: 'Upload failed' });
       }
     }
     if (errors.length > 0) {
-      setError(
-        errors.length === files.length
-          ? `All ${files.length} videos failed to upload`
-          : `${errors.length} of ${files.length} videos failed: ${errors.join('; ')}`
-      );
+      setError(summarizeVideoUploadErrors(errors, files.length));
     }
     setUploadProgress(null);
     setUploading(false);
@@ -1724,7 +1854,7 @@ function MediaHubItemsEditor({
           </button>
           {mediaType === 'video' && (
             <button type="button" onClick={addUrlItem} className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors">
-              <Video size={10} /> Add URL
+              <Video size={10} /> Add Video Link
             </button>
           )}
         </div>
@@ -1750,10 +1880,23 @@ function MediaHubItemsEditor({
               <span className="text-[9px] font-bold uppercase text-slate-400">{mediaType}</span>
               {item.duration && <span className="text-[9px] text-slate-400">({item.duration})</span>}
             </div>
-            <input type="url" className={inputClass} value={item.url} onChange={(e) => updateItem(item.id, { url: e.target.value })} placeholder={mediaType === 'audio' ? 'Audio file URL' : 'https://youtube.com/watch?v=...'} />
+            <input type="url" className={inputClass} value={item.url} onChange={(e) => updateItem(item.id, { url: e.target.value })} placeholder={mediaType === 'audio' ? 'Audio file URL' : 'YouTube/Vimeo link or video file URL'} />
+            <MediaSlotUploadButton
+              kind={mediaType}
+              currentUrl={item.url || undefined}
+              currentThumbnailUrl={item.thumbnailUrl}
+              onUploaded={(updates) => updateItem(item.id, updates)}
+            />
             <input type="text" className={inputClass} value={item.caption ?? ''} onChange={(e) => updateItem(item.id, { caption: e.target.value })} placeholder={mediaType === 'audio' ? 'Recording title' : 'Video title'} />
             {mediaType === 'video' && (
-              <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional)" />
+              <>
+                <input type="url" className={inputClass} value={item.thumbnailUrl ?? ''} onChange={(e) => updateItem(item.id, { thumbnailUrl: e.target.value || undefined })} placeholder="Thumbnail URL (optional)" />
+                <MediaSlotUploadButton
+                  kind="thumbnail"
+                  currentThumbnailUrl={item.thumbnailUrl}
+                  onUploaded={(updates) => updateItem(item.id, updates)}
+                />
+              </>
             )}
           </div>
           <div className="flex flex-col gap-0.5 flex-shrink-0">
@@ -1926,6 +2069,7 @@ function DownloadsEditor({
                       <div className="flex-1 space-y-1.5">
                         <input type="text" className={inputClass} value={item.label} onChange={(e) => updateGroupItem(gIdx, iIdx, { label: e.target.value })} placeholder="Label (e.g. Jan 22, 2015)" />
                         <input type="url" className={inputClass} value={item.url ?? ''} onChange={(e) => updateGroupItem(gIdx, iIdx, { url: e.target.value })} placeholder="URL (or leave empty for multi-link)" />
+                        <DownloadItemUploadButton idx={iIdx} onUploaded={(i, updates) => updateGroupItem(gIdx, i, updates)} currentUrl={item.url} />
                         {item.description !== undefined && (
                           <input type="text" className={inputClass} value={item.description} onChange={(e) => updateGroupItem(gIdx, iIdx, { description: e.target.value })} placeholder="Description" />
                         )}
@@ -1986,13 +2130,14 @@ function ImageUploadField({
     setError(null);
     setUploading(true);
     try {
-      if (value && onBeforeReplace) {
-        await onBeforeReplace(value);
-      }
       const result = await uploadToR2(file, 'images');
       if (result.error) {
         setError(result.error);
       } else if (result.url) {
+        // Only remove the old image once the new one is safely stored.
+        if (value && onBeforeReplace) {
+          try { await onBeforeReplace(value); } catch { /* best-effort */ }
+        }
         onChange(result.url);
       }
     } catch {
