@@ -14,6 +14,7 @@ import {
   PanelLeft,
   Archive,
   KeyRound,
+  X,
 } from 'lucide-react';
 import { User, type PermissionKey } from '@/types';
 
@@ -25,6 +26,9 @@ interface AdminSidebarProps {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   can: (permission: PermissionKey) => boolean;
+  /** Phone layout: whether the slide-in drawer is open. */
+  mobileOpen: boolean;
+  onMobileClose: () => void;
 }
 
 const AdminSidebar: React.FC<AdminSidebarProps> = ({ 
@@ -35,9 +39,12 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({
   collapsed,
   onToggleCollapsed,
   can,
+  mobileOpen,
+  onMobileClose,
 }) => {
   const [hoverExpanded, setHoverExpanded] = useState(false);
-  const isExpanded = !collapsed || hoverExpanded;
+  // On phones the sidebar is a drawer, always shown full width while open.
+  const isExpanded = !collapsed || hoverExpanded || mobileOpen;
 
   const menuItems: { id: string; label: string; icon: React.ReactNode; permission: PermissionKey }[] = [
     { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard size={20}/>, permission: 'access_admin' },
@@ -56,10 +63,18 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({
           <div className="bg-gradient-to-br from-red-500 to-red-600 p-1.5 rounded-lg shadow-lg shadow-red-500/25 shrink-0"><Music size={18}/></div>
           {isExpanded && <span className="text-slate-100 whitespace-nowrap">WBC Admin</span>}
         </div>
+        <button
+          type="button"
+          onClick={onMobileClose}
+          className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
+          aria-label="Close menu"
+        >
+          <X size={18} />
+        </button>
         {isExpanded ? (
           <button
             onClick={onToggleCollapsed}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
+            className="hidden md:block p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
             aria-label="Collapse sidebar"
           >
             <PanelLeftClose size={18} />
@@ -67,7 +82,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({
         ) : (
           <button
             onClick={onToggleCollapsed}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
+            className="hidden md:block p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
             aria-label="Expand sidebar"
           >
             <PanelLeft size={18} />
@@ -146,9 +161,10 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({
 
   return (
     <aside
-      className={`bg-slate-900 text-slate-300 flex flex-col h-screen sticky top-0 border-r border-slate-800 transition-all duration-200 ease-in-out flex-shrink-0 overflow-hidden ${
-        isExpanded ? 'w-64 min-w-64' : 'w-16 min-w-16'
-      }`}
+      id="admin-sidebar"
+      className={`bg-slate-900 text-slate-300 flex flex-col h-dvh md:h-screen border-r border-slate-800 transition-all duration-200 ease-in-out flex-shrink-0 overflow-hidden overflow-y-auto
+        fixed inset-y-0 left-0 z-40 w-64 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
+        md:sticky md:top-0 md:translate-x-0 ${isExpanded ? 'md:w-64 md:min-w-64' : 'md:w-16 md:min-w-16'}`}
       onMouseEnter={() => collapsed && setHoverExpanded(true)}
       onMouseLeave={() => setHoverExpanded(false)}
     >

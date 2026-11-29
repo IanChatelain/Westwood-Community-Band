@@ -28,6 +28,8 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
     return { ...page, blocks: undefined };
   });
   const [showSavedFeedback, setShowSavedFeedback] = React.useState(false);
+  // Below the lg breakpoint there's no room for both panes; show one at a time.
+  const [mobilePane, setMobilePane] = React.useState<'sections' | 'preview'>('sections');
   const [saveError, setSaveError] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [moveToNewPageSectionId, setMoveToNewPageSectionId] = React.useState<string | null>(null);
@@ -170,9 +172,9 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-10rem)] min-h-[500px] animate-in fade-in duration-300">
+    <div className="flex flex-col lg:h-[calc(100vh-10rem)] lg:min-h-[500px] animate-in fade-in duration-300">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-4 py-3 px-4 bg-white rounded-xl shadow-sm ring-1 ring-slate-900/5 mb-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3 px-3 sm:px-4 bg-white rounded-xl shadow-sm ring-1 ring-slate-900/5 mb-4">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-bold text-slate-500 uppercase">Layout</span>
           {(['full', 'sidebar-left', 'sidebar-right'] as const).map((layout) => (
@@ -288,9 +290,27 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
         </div>
       </div>
 
+      {/* Phone/tablet: switch between the section editor and the preview */}
+      <div className="lg:hidden flex p-1 mb-3 bg-slate-200 rounded-xl" role="tablist" aria-label="Editor view">
+        {([['sections', 'Edit sections'], ['preview', 'Preview']] as const).map(([pane, label]) => (
+          <button
+            key={pane}
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === pane}
+            onClick={() => setMobilePane(pane)}
+            className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${
+              mobilePane === pane ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* Editor: live preview + section panel */}
-      <div className="flex-1 flex gap-4 min-h-0">
-        <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
+        <div className={`${mobilePane === 'preview' ? 'flex' : 'hidden'} lg:flex flex-1 min-w-0 flex-col`}>
           <div className="mb-2">
             <h2 className="text-xs font-bold text-slate-600 uppercase tracking-widest">
               Live preview
@@ -299,11 +319,11 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
               What you see here is exactly how the page will appear to visitors.
             </p>
           </div>
-          <div className="flex-1 overflow-auto rounded-xl border-2 border-slate-200 bg-slate-50 p-4">
+          <div className="lg:flex-1 lg:overflow-auto rounded-xl border-2 border-slate-200 bg-slate-50 p-2 sm:p-4">
             <PageContent page={editedPage} globalSidebarBlocks={state.settings.globalSidebarBlocks} />
           </div>
         </div>
-        <div className="w-96 min-w-80 shrink-0 overflow-auto bg-white rounded-xl border border-slate-200 p-4">
+        <div className={`${mobilePane === 'sections' ? 'block' : 'hidden'} lg:block w-full lg:w-96 lg:min-w-80 shrink-0 lg:overflow-auto bg-white rounded-xl border border-slate-200 p-3 sm:p-4`}>
           <SectionEditor
             sections={editedPage.sections}
             onChange={setSections}
@@ -327,7 +347,7 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       </div>
 
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setHistoryOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setHistoryOpen(false)}>
           <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 p-6 w-full max-w-lg max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4">
               <div className="flex justify-between items-center">
@@ -418,7 +438,7 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       )}
 
       {moveToNewPageSectionId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setMoveToNewPageSectionId(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setMoveToNewPageSectionId(null)}>
           <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 p-6 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center">
               <h4 className="font-bold text-slate-900">Move section to new page</h4>
@@ -455,7 +475,7 @@ const PageEditor: React.FC<PageEditorProps> = ({ page, onSave, onDirtyChange, on
       )}
 
       {sidebarEditorOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setSidebarEditorOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={() => setSidebarEditorOpen(false)}>
           <div className="bg-white rounded-xl shadow-xl ring-1 ring-slate-900/5 w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="p-6 pb-4 border-b border-slate-200">
               <div className="flex justify-between items-center">
