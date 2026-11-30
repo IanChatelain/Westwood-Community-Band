@@ -1,4 +1,4 @@
-import type { GalleryMediaItem } from '@/types';
+import type { GalleryEvent, GalleryMediaItem } from '@/types';
 
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -42,4 +42,34 @@ export function getVideoThumbnail(item: Pick<GalleryMediaItem, 'url' | 'thumbnai
   if (item.thumbnailUrl) return item.thumbnailUrl;
   const id = getYouTubeId(item.url);
   return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined;
+}
+
+/** The image a single media item would contribute as an event cover (image URL or video thumbnail). */
+export function getMediaCoverUrl(item: GalleryMediaItem): string | undefined {
+  if (item.type === 'image') return item.url || undefined;
+  if (item.type === 'video') return getVideoThumbnail(item);
+  return undefined;
+}
+
+/**
+ * Event cover: the explicitly chosen cover if set, otherwise derived from the
+ * event's media (first image, then first video thumbnail).
+ */
+export function getEventCoverUrl(ev: Pick<GalleryEvent, 'coverImageUrl' | 'media'>): string | undefined {
+  if (ev.coverImageUrl) return ev.coverImageUrl;
+  const firstImage = ev.media.find((m) => m.type === 'image' && m.url);
+  if (firstImage) return firstImage.url;
+  for (const m of ev.media) {
+    if (m.type === 'video') {
+      const thumb = getVideoThumbnail(m);
+      if (thumb) return thumb;
+    }
+  }
+  return undefined;
+}
+
+/** True when the event's cover is an image uploaded separately rather than one of its media items. */
+export function isStandaloneCover(ev: Pick<GalleryEvent, 'coverImageUrl' | 'media'>): boolean {
+  if (!ev.coverImageUrl) return false;
+  return !ev.media.some((m) => m.url === ev.coverImageUrl || m.thumbnailUrl === ev.coverImageUrl || getMediaCoverUrl(m) === ev.coverImageUrl);
 }

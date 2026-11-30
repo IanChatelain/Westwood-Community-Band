@@ -4,11 +4,11 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import type { PageSection, PageSectionType, PageConfig, GalleryEvent, GalleryMediaItem, DownloadItem, DownloadGroup, DownloadLink, PerformanceItem } from '@/types';
-import { ChevronDown, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon, Video, Music, ArrowRightLeft, HelpCircle, Images, CalendarDays, FileText, Link as LinkIcon, LayoutList } from 'lucide-react';
+import { ChevronDown, Trash2, Plus, Upload, X, GripVertical, Image as ImageIcon, Video, Music, ArrowRightLeft, HelpCircle, Images, CalendarDays, FileText, Link as LinkIcon, LayoutList, Star } from 'lucide-react';
 import { RichTextEditor } from '@/components/cms/RichTextEditor';
 import { uploadToR2 } from '@/lib/upload';
 import { deleteR2ObjectByUrl } from '@/app/actions/r2-delete';
-import { getVideoThumbnail } from '@/lib/video';
+import { getVideoThumbnail, getEventCoverUrl, getMediaCoverUrl, isStandaloneCover } from '@/lib/video';
 import type { PreparedVideo } from '@/components/cms/VideoPrepDialog';
 import {
   Button,
@@ -617,6 +617,45 @@ function EventThumb({ url, size = 'md' }: { url?: string; size?: 'sm' | 'md' }) 
   );
 }
 
+/**
+ * Keeps an explicitly chosen cover in sync when the event's media changes:
+ * follows an image whose file was replaced, and falls back to automatic when
+ * the chosen item is removed. Standalone (separately uploaded) covers are kept.
+ */
+function reconcileCover(ev: GalleryEvent, media: GalleryMediaItem[]): string | undefined {
+  const cover = ev.coverImageUrl;
+  if (!cover || isStandaloneCover(ev)) return cover;
+  if (media.some((m) => getMediaCoverUrl(m) === cover)) return cover;
+  const prev = ev.media.find((m) => getMediaCoverUrl(m) === cover);
+  const next = prev && media.find((m) => m.id === prev.id);
+  return next ? getMediaCoverUrl(next) : undefined;
+}
+
+function EventCoverSummary({ event, onClearStandalone }: { event: GalleryEvent; onClearStandalone: () => void }) {
+  const cover = getEventCoverUrl(event);
+  const standalone = isStandaloneCover(event);
+  return (
+    <div>
+      <p className={labelClass}>Cover image</p>
+      <div className="flex items-center gap-2">
+        <EventThumb url={cover} />
+        <p className={cx(hintClass, 'flex-1')}>
+          {standalone
+            ? 'Using a separately uploaded cover. Click ★ on any photo or video below to use it instead.'
+            : event.coverImageUrl
+              ? 'Using the starred item below. Click its ★ again to go back to the first image.'
+              : cover
+                ? 'Uses the first image automatically. Click ★ on any photo or video below to choose a different one.'
+                : 'Add a photo or video below and it will be used as the cover automatically.'}
+        </p>
+        {standalone && (
+          <Button size="xs" onClick={onClearStandalone}>Use automatic cover</Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function itemCountLabel(n: number) {
   return `${n} item${n === 1 ? '' : 's'}`;
 }
@@ -664,7 +703,16 @@ function GalleryEventsEditor({
       return ev;
     });
     if (!movedItem) return;
-    onChange(updated.map((ev) => ev.id === targetEventId ? { ...ev, media: [...ev.media, movedItem!] } : ev));
+    const moved = movedItem;
+    const movedCoverUrls = [moved.url, moved.thumbnailUrl, getMediaCoverUrl(moved)].filter(Boolean);
+    onChange(updated.map((ev) => {
+      if (ev.id === targetEventId) return { ...ev, media: [...ev.media, moved] };
+      // Source event: drop an explicit cover that pointed at the moved item.
+      if (ev.coverImageUrl && movedCoverUrls.includes(ev.coverImageUrl) && events.find((e) => e.id === ev.id)?.media.some((m) => m.id === moved.id)) {
+        return { ...ev, coverImageUrl: undefined };
+      }
+      return ev;
+    }));
   };
 
   const pendingEvent = events.find((e) => e.id === pendingRemoveId);
@@ -708,7 +756,7 @@ function GalleryEventsEditor({
           renderOverlay={(ev) => (
             <div className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-300 rounded-lg">
               <span className="text-slate-500"><GripVertical size={16} /></span>
-              <EventThumb url={ev.coverImageUrl} />
+              <EventThumb url={getEventCoverUrl(ev)} />
               <span className="text-xs font-medium text-slate-800 truncate flex-1">{ev.title || 'Untitled'}</span>
               <span className="text-[10px] text-slate-500">{itemCountLabel(ev.media.length)}</span>
             </div>
@@ -724,7 +772,7 @@ function GalleryEventsEditor({
                   isOpen={isOpen}
                   onToggle={() => setExpandedEventId(isOpen ? null : ev.id)}
                   controlsId={panelId}
-                  thumbnail={<EventThumb url={ev.coverImageUrl} />}
+                  thumbnail={<EventThumb url={getEventCoverUrl(ev)} />}
                   title={ev.title || 'Untitled'}
                   meta={<span className="text-[10px] text-slate-500 shrink-0">{itemCountLabel(ev.media.length)}</span>}
                   actions={
@@ -761,16 +809,25 @@ function GalleryEventsEditor({
                       <label htmlFor={`${panelId}-desc`} className={labelClass}>Description</label>
                       <textarea id={`${panelId}-desc`} rows={2} className={inputClass} value={ev.description ?? ''} onChange={(e) => updateEvent(ev.id, { description: e.target.value })} placeholder="Optional description" />
                     </div>
-                    <ImageUploadField
-                      value={ev.coverImageUrl}
-                      onChange={(url) => updateEvent(ev.id, { coverImageUrl: url })}
-                      label="Cover Image"
-                      onBeforeReplace={async (url) => { await deleteR2ObjectByUrl(url); }}
-                      onBeforeRemove={async (url) => { await deleteR2ObjectByUrl(url); }}
+                    <EventCoverSummary
+                      event={ev}
+                      onClearStandalone={async () => {
+                        const old = ev.coverImageUrl;
+                        updateEvent(ev.id, { coverImageUrl: undefined });
+                        if (old) { try { await deleteR2ObjectByUrl(old); } catch { /* best-effort */ } }
+                      }}
                     />
                     <GalleryMediaEditor
                       items={ev.media}
-                      onChange={(media) => updateEvent(ev.id, { media })}
+                      onChange={(media) => updateEvent(ev.id, { media, coverImageUrl: reconcileCover(ev, media) })}
+                      coverUrl={getEventCoverUrl(ev)}
+                      explicitCoverUrl={ev.coverImageUrl}
+                      onSetCover={async (url) => {
+                        const old = ev.coverImageUrl;
+                        const wasStandalone = isStandaloneCover(ev);
+                        updateEvent(ev.id, { coverImageUrl: url });
+                        if (old && wasStandalone && old !== url) { try { await deleteR2ObjectByUrl(old); } catch { /* best-effort */ } }
+                      }}
                       inputClass={inputClass}
                       otherEvents={events.filter(e => e.id !== ev.id).map(e => ({ id: e.id, title: e.title }))}
                       onMoveToEvent={handleMoveMediaToEvent}
@@ -1082,12 +1139,20 @@ function GalleryMediaEditor({
   inputClass,
   otherEvents,
   onMoveToEvent,
+  coverUrl,
+  explicitCoverUrl,
+  onSetCover,
 }: {
   items: GalleryMediaItem[];
   onChange: (items: GalleryMediaItem[]) => void;
   inputClass: string;
   otherEvents?: { id: string; title: string }[];
   onMoveToEvent?: (itemId: string, targetEventId: string) => void;
+  /** Effective cover URL of the event (explicit or derived). */
+  coverUrl?: string;
+  /** The cover explicitly chosen by the editor, if any. */
+  explicitCoverUrl?: string;
+  onSetCover?: (url: string | undefined) => void;
 }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -1355,6 +1420,32 @@ function GalleryMediaEditor({
                 )}
               </div>
               <div className="flex flex-col gap-0.5 shrink-0">
+                {onSetCover && getMediaCoverUrl(item) && (() => {
+                  const itemCover = getMediaCoverUrl(item)!;
+                  const isCover = coverUrl === itemCover;
+                  const isExplicit = explicitCoverUrl === itemCover;
+                  const label = isExplicit
+                    ? 'Cover image (click to use the first image automatically)'
+                    : isCover
+                      ? 'Cover image (automatic). Click to pin it as the cover'
+                      : 'Use as cover image';
+                  return (
+                    <button
+                      type="button"
+                      aria-label={label}
+                      aria-pressed={isCover}
+                      title={label}
+                      onClick={() => onSetCover(isExplicit ? undefined : itemCover)}
+                      className={cx(
+                        'inline-flex items-center justify-center shrink-0 rounded-md transition-colors h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9',
+                        focusRing,
+                        isCover ? 'text-amber-500 hover:bg-amber-50' : 'text-slate-400 hover:text-amber-500 hover:bg-slate-100',
+                      )}
+                    >
+                      <Star size={14} aria-hidden fill={isCover ? 'currentColor' : 'none'} />
+                    </button>
+                  );
+                })()}
                 {otherEvents && otherEvents.length > 0 && onMoveToEvent && (
                   <MoveMediaToEventDropdown itemId={item.id} otherEvents={otherEvents} onMove={onMoveToEvent} />
                 )}

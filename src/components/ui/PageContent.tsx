@@ -88,7 +88,7 @@ export function blockWrapperClassesAndStyle(s?: BlockWrapperStyle): { className:
 import { Calendar, ArrowRight, Mail, MapPin, Clock, Send, FileDown, ExternalLink, Music, Image as ImageIcon, Video, Play, Pause, Download, X, Ticket } from 'lucide-react';
 import { splitPerformances, getMapsUrl } from '@/lib/performances';
 import { useAudioManager } from './AudioManagerProvider';
-import { parseVideoEmbedUrl, isDirectVideoUrl, getVideoThumbnail } from '@/lib/video';
+import { parseVideoEmbedUrl, isDirectVideoUrl, getVideoThumbnail, getEventCoverUrl } from '@/lib/video';
 import Link from 'next/link';
 import { submitContactMessage, listContactRecipients } from '@/app/actions/contact';
 import { sanitizeString, sanitizeSingleLine, sanitizeEmail, validateEmail, validateRequired, validateMaxLength } from '@/lib/validation';
@@ -854,8 +854,7 @@ function VideoGallerySection({ section, pageSlug }: { section: PageSection; page
         <div className={gridColsClass[cols] ?? gridColsClass[3]}>
           {eventsWithVideos.map((ev) => {
             const eventVideos = ev.media.filter(m => m.type === 'video');
-            const firstVideoThumb = eventVideos.map(getVideoThumbnail).find(Boolean);
-            const coverUrl = ev.coverImageUrl || firstVideoThumb;
+            const coverUrl = getEventCoverUrl(ev);
 
             return (
               <Link
@@ -1014,17 +1013,9 @@ function GallerySection({ section, pageSlug }: { section: PageSection; pageSlug:
               className="group block rounded-xl overflow-hidden border border-slate-200 hover:border-slate-300 hover:shadow-md transition-all bg-white"
             >
               <div className={`relative ${aspectClass} bg-slate-100 overflow-hidden`}>
-                {ev.coverImageUrl ? (
+                {getEventCoverUrl(ev) ? (
                   <Image
-                    src={ev.coverImageUrl}
-                    alt={ev.title}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform duration-300"
-                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                  />
-                ) : ev.media.length > 0 && ev.media[0].url && (ev.media[0].type === 'image' || getVideoThumbnail(ev.media[0])) ? (
-                  <Image
-                    src={ev.media[0].type === 'image' ? ev.media[0].url : getVideoThumbnail(ev.media[0])!}
+                    src={getEventCoverUrl(ev)!}
                     alt={ev.title}
                     fill
                     className="object-cover group-hover:scale-105 transition-transform duration-300"
